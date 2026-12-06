@@ -18,6 +18,7 @@ import { registerAuthRoutes } from "./routes/auth";
 import { registerIdentityAdminRoutes } from "./routes/identity";
 import { registerScimRoutes } from "./routes/scim";
 import { registerTeamRoutes } from "./routes/teams";
+import { registerCapabilityRoutes } from "./routes/capabilities";
 import { registerApiKeyRoutes } from "./routes/api-keys";
 import { registerModelRoutes } from "./routes/models";
 import { registerMcpRoutes } from "./routes/mcp";
@@ -85,6 +86,21 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "GET", path: "/api/v1/teams/:teamId/members" },
   { method: "POST", path: "/api/v1/teams/:teamId/members" },
   { method: "DELETE", path: "/api/v1/teams/:teamId/members/:userId" },
+  // P0-M3 unified capability catalogue + grants + internal P1 pull surface
+  { method: "GET", path: "/api/v1/capabilities" },
+  { method: "POST", path: "/api/v1/capabilities" },
+  { method: "GET", path: "/api/v1/capabilities/:capabilityId" },
+  { method: "PATCH", path: "/api/v1/capabilities/:capabilityId" },
+  { method: "POST", path: "/api/v1/capabilities/:capabilityId/versions" },
+  { method: "POST", path: "/api/v1/capabilities/:capabilityId/versions/:version/publish" },
+  { method: "POST", path: "/api/v1/capabilities/:capabilityId/versions/:version/rollback" },
+  { method: "POST", path: "/api/v1/capabilities/:capabilityId/deprecate" },
+  { method: "POST", path: "/api/v1/capabilities/:capabilityId/offline" },
+  { method: "GET", path: "/api/v1/capability-grants" },
+  { method: "POST", path: "/api/v1/capability-grants" },
+  { method: "DELETE", path: "/api/v1/capability-grants/:grantId" },
+  { method: "GET", path: "/internal/capabilities/changes" },
+  { method: "GET", path: "/internal/capabilities/:capabilityId/versions/:version" },
   // P0-M2 SCIM 2.0 provisioning
   { method: "GET", path: "/scim/v2/ServiceProviderConfig" },
   { method: "GET", path: "/scim/v2/Users" },
@@ -204,6 +220,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "GET", path: "/api/v1/workspaces/:workspaceId/events" },
   { method: "GET", path: "/api/v1/audit-logs" },
   { method: "GET", path: "/api/v1/usage" },
+  { method: "GET", path: "/api/v1/billing/attribution" },
   { method: "GET", path: "/api/v1/health" },
   { method: "GET", path: "/healthz" },
   { method: "GET", path: "/readyz" },
@@ -375,6 +392,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerIdentityAdminRoutes(app, ctx);
   registerScimRoutes(app, ctx);
   registerTeamRoutes(app, ctx);
+  registerCapabilityRoutes(app, ctx);
   registerApiKeyRoutes(app, ctx);
   registerModelRoutes(app, ctx);
   registerMcpRoutes(app, ctx);

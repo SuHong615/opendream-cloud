@@ -113,10 +113,14 @@ describe.skipIf(!url)("Postgres schema migration", () => {
       const tableNames = tenantTables.rows.map((row) => row.table_name);
       console.log(`[pg-schema] org_id tables (${tableNames.length}): ${tableNames.join(", ")}`);
       const capabilityVersions = tenantTables.rows.find((row) => row.table_name === "capability_versions");
+      expect(capabilityVersions).toBeDefined();
+      expect(capabilityVersions).toMatchObject({
+        relrowsecurity: true,
+        relforcerowsecurity: true,
+      });
+      expect(capabilityVersions!.policy_count).toBeGreaterThan(0);
       console.log(
-        capabilityVersions
-          ? `[pg-schema] capability_versions: RLS=${capabilityVersions.relrowsecurity}, FORCE=${capabilityVersions.relforcerowsecurity}, policies=${capabilityVersions.policy_count}`
-          : "[pg-schema] capability_versions: not installed (M3 branch only)",
+        `[pg-schema] capability_versions: RLS=${capabilityVersions!.relrowsecurity}, FORCE=${capabilityVersions!.relforcerowsecurity}, policies=${capabilityVersions!.policy_count}`
       );
 
       expect(tableNames.length).toBeGreaterThanOrEqual(30);

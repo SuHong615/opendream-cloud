@@ -147,6 +147,66 @@ export async function isActiveMemberOfOrg(ctx: AppContext, orgId: string, userId
   );
 }
 
+export async function findActiveOrgMembership(
+  ctx: AppContext,
+  orgId: string,
+  userId: string,
+): Promise<{ role: string } | undefined> {
+  return (
+    (await ctx.dbPort.get<{ role: string }>(
+      "SELECT role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'",
+      [orgId, userId],
+    )) ?? undefined
+  );
+}
+
+export async function countActiveOrgMembers(ctx: AppContext, orgId: string): Promise<number> {
+  const row = await ctx.dbPort.get<{ c: number | string }>(
+    "SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'",
+    [orgId],
+  );
+  return Number(row?.c ?? 0);
+}
+
+export async function userBelongsToAnyTeam(
+  ctx: AppContext,
+  orgId: string,
+  userId: string,
+  teamIds: string[],
+): Promise<boolean> {
+  if (teamIds.length === 0) return false;
+  const placeholders = teamIds.map(() => "?").join(",");
+  return (
+    (await ctx.dbPort.get<{ id: string }>(
+      `SELECT id FROM team_members WHERE org_id = ? AND user_id = ? AND team_id IN (${placeholders}) LIMIT 1`,
+      [orgId, userId, ...teamIds],
+    )) !== null
+  );
+}
+/** Team ids the user belongs to (used by team-scoped model policies / capabilities). */
+export async function listTeamIdsForUser(ctx: AppContext, orgId: string, userId: string): Promise<string[]> {
+  const rows = await ctx.dbPort.all<{ team_id: string }>(
+    "SELECT team_id FROM team_members WHERE org_id = ? AND user_id = ?",
+    [orgId, userId],
+  );
+  return rows.map((row) => row.team_id);
+}
+
+/** Team ids where the user holds the team_admin team role. */
+export async function listAdminTeamIds(ctx: AppContext, orgId: string, userId: string): Promise<string[]> {
+  const rows = await ctx.dbPort.all<{ team_id: string }>(
+    "SELECT team_id FROM team_members WHERE org_id = ? AND user_id = ? AND role = 'team_admin'",
+    [orgId, userId],
+  );
+  return rows.map((row) => row.team_id);
+}
+
+export async function findDefaultTeam(ctx: AppContext, orgId: string): Promise<TeamRow | undefined> {
+  return (
+    (await ctx.dbPort.get<TeamRow>("SELECT * FROM teams WHERE org_id = ? AND is_default = TRUE LIMIT 1", [orgId])) ?? undefined
+  );
+}
+
 export async function upsertTeamMember(
   ctx: AppContext,
   input: { orgId: string; teamId: string; userId: string; role: string; now: number },

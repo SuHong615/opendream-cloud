@@ -84,7 +84,11 @@ export const ORG_ADMIN_PERMISSIONS = [
   "idp.manage",
   "scim.manage",
   "domain.manage",
+  "capability.read",
+  "capability.create",
   "capability.manage",
+  "capability.publish",
+  "capability.grant",
   "quota.manage",
 ] as const;
 
@@ -96,6 +100,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "team.read",
     "team.manage",
     "team.member.manage",
+    "capability.read",
     "workspace.read.any",
     "workspace.create",
     "workspace.access",
@@ -144,6 +149,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "eval.run",
     "usage.read.self",
     "approval.read",
+    "capability.read",
+    "capability.create",
   ],
   operator: [
     "org.read",
@@ -162,9 +169,20 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "eval.run",
     "usage.read.self",
     "approval.read",
+    "capability.read",
+    "capability.publish",
   ],
-  viewer: ["org.read", "team.read", "workspace.read.self", "usage.read.self"],
-  auditor: ["org.read", "team.read", "org.security.read", "audit.read.org", "usage.read.org", "usage.export", "approval.read"],
+  viewer: ["org.read", "team.read", "workspace.read.self", "usage.read.self", "capability.read"],
+  auditor: [
+    "org.read",
+    "team.read",
+    "org.security.read",
+    "audit.read.org",
+    "usage.read.org",
+    "usage.export",
+    "approval.read",
+    "capability.read",
+  ],
 };
 
 export const ALL_PERMISSIONS: readonly string[] = Array.from(

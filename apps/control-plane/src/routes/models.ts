@@ -11,11 +11,14 @@ import { decryptSecret, encryptSecret, maskSecret, secretKeyFor } from "../lib/s
 import { parseJson } from "../lib/http";
 import { badRequest, conflict, notFound } from "../lib/errors";
 import { auditFromRequest } from "../services/audit";
-import { listEnabledModels, jsonArray, resolvePolicy, serializeModel, serializePolicy, type PolicyRuleInput } from "../services/policy";
+import { listEnabledModels, jsonArray, loadPolicySubject, resolvePolicy, resolvePolicyForSubject, serializeModel, serializePolicy, serializePreview, type PolicyRuleInput } from "../services/policy";
 import { MODEL_PROVIDER_PRESETS, dbKind, effectiveKind, findPreset } from "../services/model-presets";
 import { writeOpencodeConfig, previewOpencodeConfig } from "../services/opencode-config";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 import { hasPermission, requirePermission } from "../services/authz";
+import { canonicalRole } from "../lib/permissions";
+import { countActiveOrgMembers, findActiveOrgMembership, findTeam, isTeamMember, listTeamIdsForUser } from "../repositories/teams";
+import { countActiveWorkspaces } from "../repositories/workspaces";
 
 const providerKind = z.string().min(1).max(32);
 
@@ -31,6 +34,8 @@ const createProviderSchema = z
     default_model: z.string().min(1).max(200).optional(),
     preset_id: z.string().min(1).max(64).optional(),
     enabled: z.boolean().optional(),
+    team_id: z.string().uuid().nullish(),
+    visibility: z.enum(["platform", "org", "team"]).optional(),
   });
 
 const updateProviderSchema = z.object({
@@ -42,6 +47,8 @@ const updateProviderSchema = z.object({
   default_model: z.string().min(1).max(200).nullish(),
   preset_id: z.string().min(1).max(64).nullish(),
   enabled: z.boolean().optional(),
+  team_id: z.string().uuid().nullish(),
+  visibility: z.enum(["platform", "org", "team"]).optional(),
 });
 
 const ruleSchema = z.object({
@@ -62,6 +69,7 @@ const createPolicySchema = z.object({
   is_default: z.boolean().optional(),
   enforcement: z.enum(["enforce", "warn", "off"]).optional(),
   cost_budget_usd: z.string().optional(),
+  team_id: z.string().uuid().nullish(),
   rules: z.array(ruleSchema).max(200),
 });
 
@@ -86,6 +94,8 @@ interface ProviderRow {
   is_active: number;
   preset_id: string | null;
   models_synced_at: number | null;
+  team_id: string | null;
+  visibility: string;
   created_at: number;
   updated_at: number;
 }
@@ -109,6 +119,7 @@ interface PolicyRow {
   is_default: number;
   enforcement: string;
   cost_budget_usd: string | null;
+  team_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -124,10 +135,16 @@ async function providerRow(db: DatabasePort, providerId: string): Promise<Provid
   return (await db.get<ProviderRow>("SELECT * FROM model_providers WHERE id = ?", [providerId])) ?? undefined;
 }
 
-async function requireAccessibleProvider(db: DatabasePort, principal: Principal, providerId: string): Promise<ProviderRow> {
-  const row = await providerRow(db, providerId);
+async function requireAccessibleProvider(ctx: AppContext, principal: Principal, providerId: string): Promise<ProviderRow> {
+  const row = await providerRow(ctx.dbPort, providerId);
   if (!row || (row.org_id !== null && row.org_id !== principal.orgId)) {
     throw notFound("Model provider not found");
+  }
+  // P0-M3: team-level providers are only visible to that team (org_admin sees the tenant).
+  if (row.visibility === "team" && row.team_id && canonicalRole(principal.role) !== "org_admin") {
+    if (!(await isTeamMember(ctx, principal.orgId, row.team_id, principal.userId))) {
+      throw notFound("Model provider not found");
+    }
   }
   return row;
 }
@@ -159,6 +176,8 @@ async function serializeProvider(ctx: AppContext, row: ProviderRow, isActive = r
     preset_id: row.preset_id,
     models_synced_at: row.models_synced_at ? new Date(row.models_synced_at).toISOString() : null,
     has_credential: row.api_key_cipher !== null || row.credential_ref !== null,
+    team_id: row.team_id ?? null,
+    visibility: row.visibility ?? (row.org_id === null ? "platform" : row.team_id ? "team" : "org"),
     created_at: new Date(row.created_at).toISOString(),
     updated_at: new Date(row.updated_at).toISOString(),
   };
@@ -395,10 +414,16 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       "SELECT * FROM model_providers WHERE (org_id IS NULL OR org_id = ?) ORDER BY is_active DESC, created_at",
       [principal.orgId],
     );
+    // Team-level providers are visible only to that team; org_admin sees the tenant.
+    const teamIds = canonicalRole(principal.role) === "org_admin" ? null : new Set(await listTeamIdsForUser(ctx, principal.orgId, principal.userId));
+    const visibleRows = rows.filter((row) => {
+      if (row.visibility === "team" && row.team_id) return teamIds === null || teamIds.has(row.team_id);
+      return true;
+    });
     // 组织内已有激活 provider 时，全局 seed provider 不再展示为 active（保持"列表内唯一 active"）
-    const hasOrgActive = rows.some((row) => row.org_id !== null && row.is_active === 1);
+    const hasOrgActive = visibleRows.some((row) => row.org_id !== null && row.is_active === 1);
     const items = await Promise.all(
-      rows.map((row) => serializeProvider(ctx, row, row.is_active === 1 && (row.org_id !== null || !hasOrgActive))),
+      visibleRows.map((row) => serializeProvider(ctx, row, row.is_active === 1 && (row.org_id !== null || !hasOrgActive))),
     );
     return { items, next_cursor: null, request_id: currentRequestId(request) };
   });
@@ -418,13 +443,30 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     const id = randomId();
     const secret = secretKeyFor(ctx.env);
     const normalized = normalizeKind(body.kind, body.preset_id);
+    const teamId = body.team_id ?? null;
+    if (teamId) {
+      const team = await findTeam(ctx, principal.orgId, teamId);
+      if (!team) throw notFound("team not found");
+      if (canonicalRole(principal.role) !== "org_admin" && !(await isTeamMember(ctx, principal.orgId, teamId, principal.userId))) {
+        throw notFound("team not found");
+      }
+    }
+    const visibility = body.visibility ?? (teamId ? "team" : "org");
+    if (visibility === "team" && !teamId) {
+      throw badRequest("team_id is required for team visibility", { visibility });
+    }
+    if (visibility === "platform" && canonicalRole(principal.role) !== "org_admin") {
+      throw badRequest("platform providers require org_admin", { visibility });
+    }
     await ctx.dbPort.run(
-      `INSERT INTO model_providers (id, org_id, name, kind, base_url, region, credential_ref, enabled, health, settings,
+      `INSERT INTO model_providers (id, org_id, team_id, visibility, name, kind, base_url, region, credential_ref, enabled, health, settings,
         api_key_cipher, default_model_id, is_active, preset_id, models_synced_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'unknown', '{}', ?, NULL, 0, ?, NULL, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'unknown', '{}', ?, NULL, 0, ?, NULL, ?, ?)`,
       [
         id,
         principal.orgId,
+        teamId,
+        visibility,
         body.name,
         normalized.kind,
         body.base_url,
@@ -468,13 +510,26 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const body = parseInput(updateProviderSchema, request.body ?? {});
-    let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    let provider = await requireAccessibleProvider(ctx, principal, params.providerId);
     const now = Date.now();
+    if (body.team_id) {
+      const team = await findTeam(ctx, principal.orgId, body.team_id);
+      if (!team) throw notFound("team not found");
+      if (canonicalRole(principal.role) !== "org_admin" && !(await isTeamMember(ctx, principal.orgId, body.team_id, principal.userId))) {
+        throw notFound("team not found");
+      }
+    }
+    const resolvedVisibility = body.visibility ?? (body.team_id === null ? "org" : undefined);
+    if (resolvedVisibility === "team" && !(body.team_id ?? provider.team_id)) {
+      throw badRequest("team_id is required for team visibility", { visibility: "team" });
+    }
     try {
       await ctx.dbPort.run(
         `UPDATE model_providers SET
           name = COALESCE(?, name), base_url = COALESCE(?, base_url), region = COALESCE(?, region),
-          enabled = COALESCE(?, enabled), preset_id = COALESCE(?, preset_id), updated_at = ?
+          enabled = COALESCE(?, enabled), preset_id = COALESCE(?, preset_id), updated_at = ?,
+          team_id = CASE WHEN ? = 1 THEN ? ELSE team_id END,
+          visibility = COALESCE(?, visibility)
          WHERE id = ?`,
         [
           body.name ?? null,
@@ -483,6 +538,9 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
           body.enabled === undefined ? null : body.enabled ? 1 : 0,
           body.preset_id === undefined ? null : body.preset_id,
           now,
+          body.team_id === undefined ? 0 : 1,
+          body.team_id ?? null,
+          resolvedVisibility ?? null,
           provider.id,
         ],
       );
@@ -524,7 +582,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       id: (request.params as { providerId?: string }).providerId ?? null,
     });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    const provider = await requireAccessibleProvider(ctx, principal, params.providerId);
     const models = await modelsOfProvider(ctx.dbPort, provider.id);
     const aliases = new Set(models.flatMap((model) => [model.provider_model_id, aliasFor(provider.id, model.provider_model_id)]));
     const referenced = (
@@ -558,7 +616,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     requireCsrf(request, principal);
     await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    const provider = await requireAccessibleProvider(ctx, principal, params.providerId);
     const result = await testProvider(ctx, request, provider, "test", principal.orgId);
     auditFromRequest(ctx, {
       request,
@@ -577,7 +635,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     requireCsrf(request, principal);
     await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    const provider = await requireAccessibleProvider(ctx, principal, params.providerId);
     return testProvider(ctx, request, provider, "sync", principal.orgId);
   });
 
@@ -586,7 +644,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     requireCsrf(request, principal);
     await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    let provider = await requireAccessibleProvider(ctx, principal, params.providerId);
     const now = Date.now();
     await ctx.dbPort.transaction(async (tx) => {
       // 不做跨租户写：org provider 只清本 org；global provider 只清 global。
@@ -676,21 +734,28 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     const body = parseInput(createPolicySchema, request.body ?? {});
     const now = Date.now();
     const id = randomId();
+    const teamId = body.team_id ?? null;
+    if (teamId) {
+      const team = await findTeam(ctx, principal.orgId, teamId);
+      if (!team) throw notFound("team not found");
+    }
+    const isDefault = teamId ? false : body.is_default !== false;
     await ctx.dbPort.transaction(async (tx) => {
-      if (body.is_default !== false) {
+      if (isDefault) {
         await tx.run("UPDATE model_policies SET is_default = 0 WHERE org_id = ?", [principal.orgId]);
       }
       await tx.run(
-        `INSERT INTO model_policies (id, org_id, name, description, default_model_id, is_default, enforcement,
+        `INSERT INTO model_policies (id, org_id, team_id, name, description, default_model_id, is_default, enforcement,
           cost_budget_usd, version, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
         [
           id,
           principal.orgId,
+          teamId,
           body.name,
           body.description ?? null,
           body.default_model_id ?? null,
-          body.is_default === false ? 0 : 1,
+          isDefault ? 1 : 0,
           body.enforcement ?? "enforce",
           body.cost_budget_usd ?? null,
           principal.userId,
@@ -707,7 +772,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       resourceType: "model_policy",
       resourceId: id,
       outcome: "success",
-      detail: { name: body.name, rules: body.rules.length },
+      detail: { name: body.name, rules: body.rules.length, team_id: teamId },
     });
     return reply.code(201).send(await serializePolicy(ctx.dbPort, await policyRow(ctx.dbPort, principal.orgId, id)));
   });
@@ -729,21 +794,30 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     const body = parseInput(replacePolicySchema, request.body ?? {});
     const row = await policyRow(ctx.dbPort, principal.orgId, params.policyId);
     const now = Date.now();
+    if (body.team_id) {
+      const team = await findTeam(ctx, principal.orgId, body.team_id);
+      if (!team) throw notFound("team not found");
+    }
+    const nextTeamId = body.team_id === undefined ? row.team_id : body.team_id;
+    const nextIsDefault = nextTeamId ? false : body.is_default === undefined ? row.is_default : body.is_default;
     await ctx.dbPort.transaction(async (tx) => {
-      if (body.is_default === true) {
+      if (nextIsDefault && !row.is_default) {
         await tx.run("UPDATE model_policies SET is_default = 0 WHERE org_id = ?", [principal.orgId]);
       }
       await tx.run(
         `UPDATE model_policies SET name = ?, description = ?, default_model_id = ?, is_default = ?, enforcement = ?,
-          cost_budget_usd = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+          cost_budget_usd = ?, version = version + 1, updated_at = ?,
+          team_id = CASE WHEN ? = 1 THEN ? ELSE team_id END WHERE id = ?`,
         [
           body.name ?? row.name,
           body.description ?? row.description,
           body.default_model_id ?? row.default_model_id,
-          body.is_default === undefined ? row.is_default : body.is_default ? 1 : 0,
+          nextIsDefault ? 1 : 0,
           body.enforcement ?? row.enforcement,
           body.cost_budget_usd ?? row.cost_budget_usd,
           now,
+          body.team_id === undefined ? 0 : 1,
+          body.team_id ?? null,
           row.id,
         ],
       );
@@ -756,7 +830,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       resourceType: "model_policy",
       resourceId: row.id,
       outcome: "success",
-      detail: { rules: body.rules?.length ?? null },
+      detail: { rules: body.rules?.length ?? null, team_id: nextTeamId },
     });
     return serializePolicy(ctx.dbPort, await policyRow(ctx.dbPort, principal.orgId, row.id));
   });
@@ -765,18 +839,39 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     const principal = await requireSession(ctx, request);
     await requirePermission(ctx, request, principal, "model.policy.manage", { type: "model_policy" });
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
-    await policyRow(ctx.dbPort, principal.orgId, params.policyId);
-    const resolved = await resolvePolicy(ctx.dbPort, principal);
-    void resolved;
-    const users = await ctx.dbPort.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'", [principal.orgId]);
-    const workspaces = await ctx.dbPort.get<{ c: number }>("SELECT COUNT(*) AS c FROM workspaces WHERE org_id = ? AND deleted_at IS NULL", [principal.orgId]);
+    const policy = await policyRow(ctx.dbPort, principal.orgId, params.policyId);
+    const body = parseInput(
+      z.object({ user_id: z.string().uuid().optional(), team_id: z.string().uuid().nullish() }),
+      request.body ?? {},
+    );
+    let targetUserId = principal.userId;
+    let targetRole: string = principal.role;
+    if (body.user_id) {
+      const membership = await findActiveOrgMembership(ctx, principal.orgId, body.user_id);
+      if (!membership) throw notFound("user not found");
+      targetUserId = body.user_id;
+      targetRole = membership.role;
+    }
+    if (body.team_id) {
+      const team = await findTeam(ctx, principal.orgId, body.team_id);
+      if (!team) throw notFound("team not found");
+    }
+    const subject = await loadPolicySubject(ctx.dbPort, principal.orgId, targetUserId, targetRole, body.team_id ?? null);
+    const resolved = await resolvePolicyForSubject(ctx.dbPort, subject);
+    const baseline = await resolvePolicy(ctx.dbPort, principal);
+    const users = await countActiveOrgMembers(ctx, principal.orgId);
+    const workspaces = await countActiveWorkspaces(ctx, principal.orgId);
     return {
-      affected_users: Number(users?.c ?? 0),
-      affected_workspaces: Number(workspaces?.c ?? 0),
-      newly_allowed: [],
-      newly_denied: [],
-      default_model_changed: false,
+      policy_id: policy.id,
+      target: { user_id: targetUserId, team_id: body.team_id ?? null, role: targetRole },
+      affected_users: users,
+      affected_workspaces: workspaces,
+      newly_allowed: [...resolved.allowedModelIds].filter((id) => !baseline.allowedModelIds.has(id)),
+      newly_denied: [...resolved.deniedModelIds].filter((id) => !baseline.deniedModelIds.has(id)),
+      default_model_changed: resolved.defaultModelId !== baseline.defaultModelId,
       warnings: [],
+      ...serializePreview(resolved),
+      request_id: currentRequestId(request),
     };
   });
 }

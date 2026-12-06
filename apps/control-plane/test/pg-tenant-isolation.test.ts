@@ -212,7 +212,7 @@ describe.skipIf(!url)("PostgreSQL RLS / constraints / team backfill", () => {
       const created = await createCapability(ctx, org, { key: "vision", name: "Vision", category: "model", version: "1" });
       expect(created.org_id).toBe(org);
       expect((await getCapability(ctx, org, created.id))?.key).toBe("vision");
-      expect((await listCapabilities(ctx, org)).some((row) => row.id === created.id)).toBe(true);
+      expect((await listCapabilities(ctx, org, { role: "org_admin" })).some((row) => row.id === created.id)).toBe(true);
       const updated = await updateCapability(ctx, org, created.id, { name: "Vision v2", enabled: false });
       expect(updated?.name).toBe("Vision v2");
       expect(await deleteCapability(ctx, org, created.id)).toBe(true);

@@ -54,6 +54,11 @@ const envSchema = z.object({
   MEMORY_API_KEY: z.string().min(8).default("local-memory-key"),
   /** hub → control-plane 内部调用（call-logs:batch）共享 token。 */
   MCP_INTERNAL_TOKEN: z.string().min(8).optional(),
+  /**
+   * P1 卫星中心 → control-plane 内部能力拉取（/internal/capabilities/*）的 service token。
+   * 未配置时内部能力接口关闭（404），避免裸奔。
+   */
+  INTERNAL_SERVICE_TOKEN: z.string().min(8).optional(),
   /** EdDSA/Ed25519 MCP binding ticket 签发（生产唯一形态；HMAC 仅 hub 本地 dev 兼容）。 */
   MCP_TICKET_PRIVATE_KEY: z.string().optional(),
   MCP_TICKET_KID: z.string().default("mcp-dev-1"),

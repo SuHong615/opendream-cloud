@@ -96,6 +96,19 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/scim/v2/Users/{userId}",
   "/scim/v2/Groups",
   "/scim/v2/Groups/{groupId}",
+  // P0-M3 capability catalogue / grants / internal pull / billing attribution
+  "/api/v1/capabilities",
+  "/api/v1/capabilities/{capabilityId}",
+  "/api/v1/capabilities/{capabilityId}/versions",
+  "/api/v1/capabilities/{capabilityId}/versions/{version}/publish",
+  "/api/v1/capabilities/{capabilityId}/versions/{version}/rollback",
+  "/api/v1/capabilities/{capabilityId}/deprecate",
+  "/api/v1/capabilities/{capabilityId}/offline",
+  "/api/v1/capability-grants",
+  "/api/v1/capability-grants/{grantId}",
+  "/internal/capabilities/changes",
+  "/internal/capabilities/{capabilityId}/versions/{version}",
+  "/api/v1/billing/attribution",
 ]);
 
 function toOpenApiPath(path: string): string {
