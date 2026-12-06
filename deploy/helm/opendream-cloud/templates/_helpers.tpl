@@ -26,3 +26,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{ .Values.global.domain }}
 {{- end -}}
 {{- end -}}
+
+{{- define "opendream-cloud.nodeEnv" -}}
+{{- $environment := .Values.global.environment | default "development" -}}
+{{- if eq $environment "dev" -}}
+development
+{{- else if eq $environment "prod" -}}
+production
+{{- else -}}
+{{ $environment }}
+{{- end -}}
+{{- end -}}

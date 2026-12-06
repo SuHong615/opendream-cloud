@@ -77,6 +77,9 @@ jobs:
       - name: Manifest validation
         run: bun run validate:manifests
 
+      - name: Deployment configuration gate
+        run: bun run validate:deploy
+
       - name: OpenAPI parse
         run: |
           python3 - <<'PY'

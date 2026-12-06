@@ -10,6 +10,9 @@ kind: Deployment
 metadata:
   name: control-plane
   namespace: opendream-control
+  annotations:
+    # control-plane-env.DATABASE_URL must use this NOBYPASSRLS role.
+    opendream.cloud/database-role: opencode_app
   labels:
     app.kubernetes.io/name: control-plane
     app.kubernetes.io/part-of: opendream
@@ -44,6 +47,8 @@ spec:
           env:
             - { name: CONTROL_PLANE_PORT, value: "4000" }
             - { name: NODE_ENV, value: "production" }
+            - { name: ALLOW_DEV_LOGIN, value: "0" }
+            - { name: OIDC_MOCK, value: "0" }
             - { name: REDIS_URL, valueFrom: { secretKeyRef: { name: opendream-infra, key: REDIS_URL } } }
             - { name: NATS_URL, valueFrom: { secretKeyRef: { name: opendream-infra, key: NATS_URL } } }
             - { name: S3_ENDPOINT, valueFrom: { secretKeyRef: { name: opendream-infra, key: S3_ENDPOINT } } }

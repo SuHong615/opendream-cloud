@@ -12,6 +12,7 @@ controlPlane:
     tag: "0.1.0"
     digest: ""            # 生产必填 digest
   port: 4000
+  databaseRole: opencode_app
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: 500m, memory: 512Mi }
