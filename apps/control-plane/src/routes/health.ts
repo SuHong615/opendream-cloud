@@ -9,10 +9,8 @@ export function registerHealthRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.get("/api/v1/health", async (request, reply) => {
     const checks: Record<string, "ok" | "degraded" | "down"> = { database: "ok", migrations: "ok" };
     try {
-      const count = ctx.sqlite
-        .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM schema_migrations")
-        .get();
-      if (!count || count.c < 1) checks.migrations = "degraded";
+      const count = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM schema_migrations");
+      if (!count || Number(count.c) < 1) checks.migrations = "degraded";
     } catch {
       checks.database = "down";
     }
@@ -31,12 +29,10 @@ export function registerHealthRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.get("/readyz", async (_request, reply) => {
     try {
-      const row = ctx.sqlite
-        .query<{ c: number }, []>("SELECT COUNT(*) AS c FROM schema_migrations")
-        .get();
-      if (!row || row.c < 1) return reply.code(503).send({ status: "degraded", reason: "migrations_missing" });
+      const row = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM schema_migrations");
+      if (!row || Number(row.c) < 1) return reply.code(503).send({ status: "degraded", reason: "migrations_missing" });
       return reply.code(200).send({ status: "ok" });
-    } catch (error) {
+    } catch {
       return reply.code(503).send({ status: "degraded", reason: "database_unavailable" });
     }
   });

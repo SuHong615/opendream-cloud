@@ -58,7 +58,7 @@ const env = loadEnv({
   OPENCODE_CONFIG_OUT: configOut,
   MODEL_SECRET_KEY: 'test-model-secret-0123456789',
 })
-const { app, ctx } = buildApp({ env, quiet: true })
+const { app, ctx } = await buildApp({ env, quiet: true })
 let base = ''
 
 type Session = { cookie: string; csrf: string; userId: string; orgId: string; email: string }

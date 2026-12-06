@@ -44,18 +44,23 @@ export function installMetrics(app: FastifyInstance, ctx: AppContext): void {
     for (const counter of counters.values()) {
       lines.push(`opendream_http_request_duration_seconds_sum{method="${counter.method}",route="${counter.route.replace(/"/g, '\\"')}",status="${counter.status}"} ${(counter.durationSum / 1000).toFixed(6)}`);
     }
-    const workspaces = ctx.sqlite.query<{ state: string; c: number }, []>("SELECT state, COUNT(*) AS c FROM workspaces WHERE deleted_at IS NULL GROUP BY state").all();
+    // Operational counters are platform-scoped; in PG mode they require a platform
+    // connection (M2). With opencode_app and no app.org_id the tenant tables correctly
+    // return 0, so these gauges are best-effort in M1.
+    const workspaces = await ctx.dbPort.all<{ state: string; c: number | string }>(
+      "SELECT state, COUNT(*) AS c FROM workspaces WHERE deleted_at IS NULL GROUP BY state",
+    );
     lines.push("# HELP opendream_workspaces Active workspaces by state");
     lines.push("# TYPE opendream_workspaces gauge");
-    for (const row of workspaces) lines.push(`opendream_workspaces{state="${row.state}"} ${row.c}`);
-    const providers = ctx.sqlite.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM model_providers WHERE enabled = 1").get();
+    for (const row of workspaces) lines.push(`opendream_workspaces{state="${row.state}"} ${Number(row.c)}`);
+    const providers = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM model_providers WHERE enabled = 1");
     lines.push("# HELP opendream_model_providers_enabled Enabled model providers");
     lines.push("# TYPE opendream_model_providers_enabled gauge");
-    lines.push(`opendream_model_providers_enabled ${providers?.c ?? 0}`);
-    const outbox = ctx.sqlite.query<{ status: string; c: number }, []>("SELECT status, COUNT(*) AS c FROM outbox_events GROUP BY status").all();
+    lines.push(`opendream_model_providers_enabled ${Number(providers?.c ?? 0)}`);
+    const outbox = await ctx.dbPort.all<{ status: string; c: number | string }>("SELECT status, COUNT(*) AS c FROM outbox_events GROUP BY status");
     lines.push("# HELP opendream_outbox_events Outbox events by status");
     lines.push("# TYPE opendream_outbox_events gauge");
-    for (const row of outbox) lines.push(`opendream_outbox_events{status="${row.status}"} ${row.c}`);
+    for (const row of outbox) lines.push(`opendream_outbox_events{status="${row.status}"} ${Number(row.c)}`);
     return reply.type("text/plain; version=0.0.4").send(`${lines.join("\n")}\n`);
   });
 }

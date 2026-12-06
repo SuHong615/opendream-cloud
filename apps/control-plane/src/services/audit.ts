@@ -3,6 +3,7 @@
 // Author: suhong
 import type { Sqlite } from "../db/client";
 import type { Principal } from "../types";
+import type { AppContext } from "../context";
 import { randomId } from "../lib/crypto";
 import type { FastifyRequest } from "fastify";
 import { clientIp } from "../lib/http";
@@ -21,13 +22,14 @@ export interface AuditInput {
   requestId?: string | null;
 }
 
+const INSERT_AUDIT = `INSERT INTO audit_logs (id, org_id, actor_type, actor_id, actor_ip, user_agent, action, resource_type,
+  resource_id, outcome, detail, request_id, created_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+/** SQLite test adapter path: synchronous, keeps existing unit-test assertions deterministic. */
 export function writeAudit(sqlite: Sqlite, input: AuditInput): void {
   sqlite
-    .query(
-      `INSERT INTO audit_logs (id, org_id, actor_type, actor_id, actor_ip, user_agent, action, resource_type,
-        resource_id, outcome, detail, request_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
+    .query(INSERT_AUDIT)
     .run(
       randomId(),
       input.orgId,
@@ -45,8 +47,34 @@ export function writeAudit(sqlite: Sqlite, input: AuditInput): void {
     );
 }
 
+/** PostgreSQL path: tenant context is explicit so audit rows are never written without org scope. */
+export async function writeAuditAsync(ctx: AppContext, input: AuditInput): Promise<void> {
+  const params = [
+    randomId(),
+    input.orgId,
+    input.actorType,
+    input.actorId ?? null,
+    input.actorIp ?? null,
+    input.userAgent ?? null,
+    input.action,
+    input.resourceType,
+    input.resourceId ?? null,
+    input.outcome,
+    JSON.stringify(input.detail ?? {}),
+    input.requestId ?? null,
+    Date.now(),
+  ];
+  if (input.orgId) {
+    await ctx.dbPort.withTenant(input.orgId, async (tx) => {
+      await tx.run(INSERT_AUDIT, params);
+    }, { userId: input.actorId ?? undefined });
+    return;
+  }
+  await ctx.dbPort.run(INSERT_AUDIT, params);
+}
+
 export function auditFromRequest(
-  sqlite: Sqlite,
+  ctx: AppContext,
   input: {
     principal?: Principal;
     request: FastifyRequest;
@@ -58,7 +86,7 @@ export function auditFromRequest(
     detail?: Record<string, unknown>;
   },
 ): void {
-  writeAudit(sqlite, {
+  const audit: AuditInput = {
     orgId: input.orgId ?? input.principal?.orgId ?? null,
     actorType: input.principal ? "user" : "system",
     actorId: input.principal?.userId ?? null,
@@ -70,5 +98,11 @@ export function auditFromRequest(
     outcome: input.outcome,
     detail: input.detail,
     requestId: typeof input.request.headers["x-request-id"] === "string" ? input.request.headers["x-request-id"] : null,
-  });
+  };
+  if (!ctx.postgres) {
+    writeAudit(ctx.sqlite, audit);
+    return;
+  }
+  // Audit is best-effort and must never fail the business request.
+  void writeAuditAsync(ctx, audit).catch((error) => console.error("[audit] write failed", error));
 }

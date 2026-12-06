@@ -12,6 +12,12 @@ const envSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   // 0 表示由 OS 分配随机端口（测试/独立实例用）
   PORT: z.coerce.number().int().min(0).max(65535).default(4000),
+  /** PostgreSQL 连接串（P0-M1 起生产必需）；SQLite 仅用于测试内存/临时适配器。 */
+  DATABASE_URL: z.string().optional(),
+  /** 迁移/回填专用连接（opencode_platform，BYPASSRLS）；缺省回退 DATABASE_URL。 */
+  DATABASE_MIGRATION_URL: z.string().optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
+  /** 仅测试/本地 SQLite 回退使用；PG 模式下忽略。 */
   DATABASE_PATH: z.string().default(".data/control-plane.sqlite"),
   SESSION_SECRET: z.string().min(16).default("dev-session-secret-change-in-production"),
   APIKEY_PEPPER: z.string().min(16).default("dev-apikey-pepper-change-in-production"),
@@ -51,7 +57,8 @@ const envSchema = z.object({
   MCP_TICKET_KID: z.string().default("mcp-dev-1"),
   MCP_TICKET_ISSUER: z.string().default("control-plane"),
   MCP_TICKET_TTL_SECONDS: z.coerce.number().int().min(30).max(300).default(300),
-  ALLOW_DEV_LOGIN: booleanish.default(true),
+  // 生产/默认关闭；只有显式 ALLOW_DEV_LOGIN=1 的本地/测试环境才开启。
+  ALLOW_DEV_LOGIN: booleanish.default(false),
   OIDC_ENABLED: booleanish.default(false),
   OIDC_MOCK: booleanish.default(true),
   OIDC_ISSUER: z.string().url().optional(),

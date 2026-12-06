@@ -42,7 +42,7 @@ const bodySchema = z.object({
 
 export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/prompts", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const query = request.query as { q?: string; tag?: string };
     let rows = await ctx.dbPort.all<PromptRow>("SELECT * FROM prompts WHERE org_id IS NULL OR org_id = ? ORDER BY org_id IS NULL DESC, updated_at DESC", [principal.orgId]);
     if (query.tag) rows = rows.filter((row) => JSON.parse(row.tags || "[]").includes(query.tag));
@@ -54,7 +54,7 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
   });
 
   app.get("/api/v1/prompts/:promptId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const { promptId } = request.params as { promptId: string };
     const row = await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ? AND (org_id IS NULL OR org_id = ?)", [promptId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "prompt not found" });
@@ -62,19 +62,19 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
   });
 
   app.post("/api/v1/prompts", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const body = parseInput(bodySchema, request.body ?? {});
     const id = crypto.randomUUID();
     const now = Date.now();
     await ctx.dbPort.run("INSERT INTO prompts (id, org_id, name, description, content, variables, tags, model_ref, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [id, principal.orgId, body.name, body.description ?? "", body.content, JSON.stringify(body.variables ?? []), JSON.stringify(body.tags ?? []), body.model_ref ?? null, principal.userId, now, now]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "prompt.create", resourceType: "prompt", resourceId: id, outcome: "success", detail: { name: body.name } });
+    auditFromRequest(ctx, { request, principal, action: "prompt.create", resourceType: "prompt", resourceId: id, outcome: "success", detail: { name: body.name } });
     return reply.code(201).send(view((await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ?", [id]))!));
   });
 
   app.patch("/api/v1/prompts/:promptId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { promptId } = request.params as { promptId: string };
@@ -91,19 +91,19 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
       updated_at: Date.now(),
     };
     await ctx.dbPort.run("UPDATE prompts SET name=?, description=?, content=?, variables=?, tags=?, model_ref=?, updated_at=? WHERE id=?", [next.name, next.description, next.content, next.variables, next.tags, next.model_ref, next.updated_at, promptId]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "prompt.update", resourceType: "prompt", resourceId: promptId, outcome: "success" });
+    auditFromRequest(ctx, { request, principal, action: "prompt.update", resourceType: "prompt", resourceId: promptId, outcome: "success" });
     return view((await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ?", [promptId]))!);
   });
 
   app.delete("/api/v1/prompts/:promptId", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { promptId } = request.params as { promptId: string };
     const row = await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ? AND org_id = ?", [promptId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "prompt not found or system preset is read-only" });
     await ctx.dbPort.run("DELETE FROM prompts WHERE id = ?", [promptId]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "prompt.delete", resourceType: "prompt", resourceId: promptId, outcome: "success" });
+    auditFromRequest(ctx, { request, principal, action: "prompt.delete", resourceType: "prompt", resourceId: promptId, outcome: "success" });
     return reply.code(204).send();
   });
 }

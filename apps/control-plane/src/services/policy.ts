@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
-import type { Sqlite } from "../db/client";
+import type { DatabasePort } from "../db/port";
 import type { Principal } from "../types";
-import { parseJson } from "../lib/http";
 
 export interface ModelRow {
   id: string;
@@ -14,7 +13,7 @@ export interface ModelRow {
   litellm_alias: string;
   context_window: number;
   max_output: number;
-  capabilities: string;
+  capabilities: unknown;
   input_price_per_1m: string | null;
   output_price_per_1m: string | null;
   enabled: number;
@@ -36,6 +35,31 @@ export interface ResolvedPolicy {
   defaultModelId: string | null;
   allowedModelIds: Set<string>;
   enforcement: string;
+}
+
+export function jsonArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+export function jsonObject<T>(value: unknown, fallback: T): T {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return value as T;
 }
 
 function specificity(rule: RuleRow): number {
@@ -62,37 +86,35 @@ function ruleMatches(rule: RuleRow, principal: Principal): boolean {
     case "user":
       return rule.subject_id === principal.userId;
     case "team":
-      return false; // teams 不在 MVP 范围
+      // Team-scoped rules are resolved by M2 (Team is not a security boundary in M1).
+      return false;
     default:
       return false;
   }
 }
 
-export function listEnabledModels(sqlite: Sqlite, orgId: string): ModelRow[] {
-  return sqlite
-    .query<ModelRow, [string]>(
-      `SELECT id, org_id, provider_id, provider_model_id, display_name, litellm_alias, context_window, max_output,
-        capabilities, input_price_per_1m, output_price_per_1m, enabled, health
-       FROM models WHERE enabled = 1 AND (org_id IS NULL OR org_id = ?)
-       ORDER BY display_name`,
-    )
-    .all(orgId);
+export async function listEnabledModels(db: DatabasePort, orgId: string): Promise<ModelRow[]> {
+  return db.all<ModelRow>(
+    `SELECT id, org_id, provider_id, provider_model_id, display_name, litellm_alias, context_window, max_output,
+      capabilities, input_price_per_1m, output_price_per_1m, enabled, health
+     FROM models WHERE enabled = 1 AND (org_id IS NULL OR org_id = ?)
+     ORDER BY display_name`,
+    [orgId],
+  );
 }
 
-export function resolvePolicy(sqlite: Sqlite, principal: Principal): ResolvedPolicy {
-  const models = listEnabledModels(sqlite, principal.orgId);
-  const policy = sqlite
-    .query<{ id: string; default_model_id: string | null; enforcement: string }, [string]>(
-      "SELECT id, default_model_id, enforcement FROM model_policies WHERE org_id = ? AND is_default = 1 AND enforcement != 'off' LIMIT 1",
-    )
-    .get(principal.orgId);
+export async function resolvePolicy(db: DatabasePort, principal: Principal): Promise<ResolvedPolicy> {
+  const models = await listEnabledModels(db, principal.orgId);
+  const policy = await db.get<{ id: string; default_model_id: string | null; enforcement: string }>(
+    "SELECT id, default_model_id, enforcement FROM model_policies WHERE org_id = ? AND is_default = 1 AND enforcement != 'off' LIMIT 1",
+    [principal.orgId],
+  );
   const rules = policy
-    ? sqlite
-        .query<RuleRow, [string]>(
-          `SELECT effect, subject_type, subject_id, subject_role, model_id, provider_id, priority
-           FROM model_policy_rules WHERE policy_id = ? AND subject_type IN ('org','role','user','team')`,
-        )
-        .all(policy.id)
+    ? await db.all<RuleRow>(
+        `SELECT effect, subject_type, subject_id, subject_role, model_id, provider_id, priority
+         FROM model_policy_rules WHERE policy_id = ? AND subject_type IN ('org','role','user','team')`,
+        [policy.id],
+      )
     : [];
   const allowedModelIds = new Set<string>();
   for (const model of models) {
@@ -125,7 +147,7 @@ export function serializeModel(model: ModelRow, allowed: boolean) {
     litellm_alias: model.litellm_alias,
     context_window: model.context_window,
     max_output: model.max_output,
-    capabilities: parseJson<string[]>(model.capabilities, []),
+    capabilities: jsonArray(model.capabilities),
     input_price_per_1m: model.input_price_per_1m,
     output_price_per_1m: model.output_price_per_1m,
     enabled: model.enabled === 1,
@@ -145,8 +167,8 @@ export interface PolicyRuleInput {
   priority?: number;
 }
 
-export function serializePolicy(
-  sqlite: Sqlite,
+export async function serializePolicy(
+  db: DatabasePort,
   row: {
     id: string;
     org_id: string;
@@ -160,34 +182,31 @@ export function serializePolicy(
     updated_at: number;
   },
 ) {
-  const rules = sqlite
-    .query<
-      {
-        effect: string;
-        subject_type: string;
-        subject_id: string | null;
-        subject_role: string | null;
-        model_id: string | null;
-        provider_id: string | null;
-        limits: string | null;
-        priority: number;
-      },
-      [string]
-    >(
+  const rules = (
+    await db.all<{
+      effect: string;
+      subject_type: string;
+      subject_id: string | null;
+      subject_role: string | null;
+      model_id: string | null;
+      provider_id: string | null;
+      limits: unknown;
+      priority: number;
+    }>(
       `SELECT effect, subject_type, subject_id, subject_role, model_id, provider_id, limits, priority
        FROM model_policy_rules WHERE policy_id = ? ORDER BY priority, created_at`,
+      [row.id],
     )
-    .all(row.id)
-    .map((rule) => ({
-      effect: rule.effect,
-      subject_type: rule.subject_type,
-      subject_id: rule.subject_id,
-      subject_role: rule.subject_role,
-      model_id: rule.model_id,
-      provider_id: rule.provider_id,
-      limits: parseJson<Record<string, unknown> | null>(rule.limits, null),
-      priority: rule.priority,
-    }));
+  ).map((rule) => ({
+    effect: rule.effect,
+    subject_type: rule.subject_type,
+    subject_id: rule.subject_id,
+    subject_role: rule.subject_role,
+    model_id: rule.model_id,
+    provider_id: rule.provider_id,
+    limits: jsonObject<Record<string, unknown> | null>(rule.limits, null),
+    priority: rule.priority,
+  }));
   return {
     id: row.id,
     org_id: row.org_id,

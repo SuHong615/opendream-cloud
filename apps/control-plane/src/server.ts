@@ -5,7 +5,7 @@ import { buildApp } from "./app";
 import { loadEnv } from "./env";
 
 const env = loadEnv();
-const { app } = buildApp({ env });
+const { app } = await buildApp({ env });
 
 const shutdown = async (signal: string) => {
   app.log.info?.(`received ${signal}, shutting down`);

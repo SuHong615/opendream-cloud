@@ -16,6 +16,11 @@ services:
       NODE_ENV: development
       HOST: 0.0.0.0
       PORT: "4000"
+      # P0-M1: production/dev runs on PostgreSQL. Migrations use the superuser (`test` here);
+      # the request-serving app uses opencode_app (NOBYPASSRLS). Local PG uses trust auth.
+      DATABASE_URL: postgresql://opencode_app@postgres:5432/test
+      DATABASE_MIGRATION_URL: postgresql://test:test@postgres:5432/test
+      DATABASE_POOL_MAX: "10"
       DATABASE_PATH: /data/control-plane.sqlite
       ALLOW_DEV_LOGIN: "1"
       OIDC_ENABLED: "1"
@@ -55,6 +60,8 @@ services:
       - oc-config:/shared
     depends_on:
       mock-model:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -448,6 +455,9 @@ services:
       POSTGRES_USER: test
       POSTGRES_PASSWORD: test
       POSTGRES_DB: test
+      # Local-only: lets the application role `opencode_app` (created by migration 0011)
+      # connect without a password. Never use trust in staging/production.
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "55432:5432"
     volumes:

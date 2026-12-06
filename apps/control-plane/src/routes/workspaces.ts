@@ -75,8 +75,8 @@ async function createWorkspace(ctx: AppContext, principal: Principal, input: Cre
     if (existing) return existing;
     throw error;
   }
-  // 兼容旧 LiteLLM Mock Key：仍在 sqlite 连接写，后续随 model 路由一起迁移。
-  createMockVirtualKey(ctx.sqlite, id, principal.orgId, principal);
+  // Mock LiteLLM key: same DB port as the workspace row so PostgreSQL stays authoritative.
+  await createMockVirtualKey(ctx.dbPort, id, principal.orgId, principal);
   ctx.provisioner.ensure(id);
   const row = await findWorkspace(ctx.dbPort, id);
   if (!row) throw notFound("workspace not found");
@@ -85,7 +85,7 @@ async function createWorkspace(ctx: AppContext, principal: Principal, input: Cre
 
 export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/workspaces", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const query = parseInput(
       z.object({ state: z.string().optional(), cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).optional() }),
       request.query ?? {},
@@ -98,11 +98,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const body = parseInput(createWorkspaceSchema, request.body ?? {});
     const row = await createWorkspace(ctx, principal, body);
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "workspace.create",
@@ -115,12 +115,12 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/me/ensure", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (!existing) {
       const row = await createWorkspace(ctx, principal, { display_name: "我的工作区" });
-      auditFromRequest(ctx.sqlite, {
+      auditFromRequest(ctx, {
         request,
         principal,
         action: "workspace.ensure",
@@ -146,13 +146,13 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.get("/api/v1/workspaces/:workspaceId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     return serializeWorkspace(ctx.env, await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId));
   });
 
   app.patch("/api/v1/workspaces/:workspaceId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const body = parseInput(updateWorkspaceSchema, request.body ?? {});
@@ -165,7 +165,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/:workspaceId/start", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId);
@@ -179,7 +179,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/:workspaceId/stop", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId);
@@ -193,7 +193,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/:workspaceId/destroy", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const body = parseInput(destroySchema, request.body ?? {});
@@ -217,7 +217,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       [randomId(), workspace.org_id, workspace.id, workspace.state, workspace.state, principal.userId, JSON.stringify({ scheduled_at: scheduledAt }), now],
     );
     ctx.provisioner.destroy(workspace.id, scheduledAt);
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "workspace.destroy.request",
@@ -231,7 +231,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/:workspaceId/destroy/cancel", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId);
@@ -246,7 +246,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
        VALUES (?, ?, ?, 'destroy_canceled', 'user', ?, '{}', ?)`,
       [randomId(), workspace.org_id, workspace.id, principal.userId, now],
     );
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "workspace.destroy.cancel",
@@ -260,7 +260,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/v1/workspaces/:workspaceId/access-ticket", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId);
@@ -269,7 +269,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     }
     const ticket = issueWorkspaceTicket(ctx.env, principal, workspace.id);
     const baseUrl = `${ctx.env.WORKSPACE_URL_SCHEME}://${workspace.host}/`;
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "workspace.access_ticket.issue",
@@ -289,7 +289,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.get("/api/v1/workspaces/:workspaceId/events", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     await requireOwnedWorkspace(ctx.dbPort, principal, params.workspaceId);
     return { items: await workspaceEvents(ctx.dbPort, params.workspaceId), next_cursor: null };
@@ -297,7 +297,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // MVP：显式确保有工作区但未调用 ensure 时返回 404（openapi `/workspaces/me`）
   app.get("/api/v1/workspaces/me", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const workspace = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (!workspace) throw notFound("workspace not found", "workspace_not_found");
     return serializeWorkspace(ctx.env, workspace);

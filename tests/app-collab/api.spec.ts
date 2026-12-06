@@ -27,7 +27,7 @@ const env = loadEnv({
   APIKEY_PEPPER: 'test-apikey-pepper-0123456789',
   TICKET_SECRET: 'test-ticket-secret-0123456789',
 })
-const { app } = buildApp({ env, quiet: true })
+const { app } = await buildApp({ env, quiet: true })
 let base = ''
 const REMOTE = process.env.CONTROL_PLANE_URL?.replace(/\/$/, '')
 

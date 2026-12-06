@@ -4,13 +4,14 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
+import type { DatabasePort } from "../db/port";
 import type { Principal } from "../types";
 import { randomId } from "../lib/crypto";
 import { decryptSecret, encryptSecret, maskSecret, secretKeyFor } from "../lib/secret-box";
 import { parseJson } from "../lib/http";
 import { badRequest, conflict, notFound } from "../lib/errors";
 import { auditFromRequest } from "../services/audit";
-import { listEnabledModels, resolvePolicy, serializeModel, serializePolicy, type PolicyRuleInput } from "../services/policy";
+import { listEnabledModels, jsonArray, resolvePolicy, serializeModel, serializePolicy, type PolicyRuleInput } from "../services/policy";
 import { MODEL_PROVIDER_PRESETS, dbKind, effectiveKind, findPreset } from "../services/model-presets";
 import { writeOpencodeConfig, previewOpencodeConfig } from "../services/opencode-config";
 import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
@@ -111,22 +112,19 @@ interface PolicyRow {
   updated_at: number;
 }
 
-function modelsOfProvider(ctx: AppContext, providerId: string): ProviderModelRow[] {
-  return ctx.sqlite
-    .query<ProviderModelRow, [string]>(
-      "SELECT id, org_id, provider_id, provider_model_id, display_name, enabled, health FROM models WHERE provider_id = ? ORDER BY display_name",
-    )
-    .all(providerId);
+async function modelsOfProvider(db: DatabasePort, providerId: string): Promise<ProviderModelRow[]> {
+  return db.all<ProviderModelRow>(
+    "SELECT id, org_id, provider_id, provider_model_id, display_name, enabled, health FROM models WHERE provider_id = ? ORDER BY display_name",
+    [providerId],
+  );
 }
 
-function providerRow(ctx: AppContext, providerId: string): ProviderRow | undefined {
-  return ctx.sqlite
-    .query<ProviderRow, [string]>("SELECT * FROM model_providers WHERE id = ?")
-    .get(providerId) ?? undefined;
+async function providerRow(db: DatabasePort, providerId: string): Promise<ProviderRow | undefined> {
+  return (await db.get<ProviderRow>("SELECT * FROM model_providers WHERE id = ?", [providerId])) ?? undefined;
 }
 
-function requireAccessibleProvider(ctx: AppContext, principal: Principal, providerId: string): ProviderRow {
-  const row = providerRow(ctx, providerId);
+async function requireAccessibleProvider(db: DatabasePort, principal: Principal, providerId: string): Promise<ProviderRow> {
+  const row = await providerRow(db, providerId);
   if (!row || (row.org_id !== null && row.org_id !== principal.orgId)) {
     throw notFound("Model provider not found");
   }
@@ -137,10 +135,10 @@ function healthOut(health: string): string {
   return health === "down" ? "unhealthy" : health;
 }
 
-function serializeProvider(ctx: AppContext, row: ProviderRow, isActive = row.is_active === 1): Record<string, unknown> {
+async function serializeProvider(ctx: AppContext, row: ProviderRow, isActive = row.is_active === 1): Promise<Record<string, unknown>> {
   const secret = secretKeyFor(ctx.env);
   const plaintext = decryptSecret(secret, row.api_key_cipher);
-  const models = modelsOfProvider(ctx, row.id);
+  const models = await modelsOfProvider(ctx.dbPort, row.id);
   const defaultModel = row.default_model_id ? models.find((model) => model.id === row.default_model_id) : undefined;
   return {
     id: row.id,
@@ -165,25 +163,21 @@ function serializeProvider(ctx: AppContext, row: ProviderRow, isActive = row.is_
   };
 }
 
-function policyRow(ctx: AppContext, orgId: string, policyId: string): PolicyRow {
-  const row = ctx.sqlite
-    .query<PolicyRow, [string, string]>("SELECT * FROM model_policies WHERE id = ? AND org_id = ?")
-    .get(policyId, orgId);
+async function policyRow(db: DatabasePort, orgId: string, policyId: string): Promise<PolicyRow> {
+  const row = await db.get<PolicyRow>("SELECT * FROM model_policies WHERE id = ? AND org_id = ?", [policyId, orgId]);
   if (!row) throw notFound("Model policy not found");
   return row;
 }
 
-function replacePolicyRules(ctx: AppContext, policyId: string, orgId: string, rules: PolicyRuleInput[]): void {
+async function replacePolicyRules(db: DatabasePort, policyId: string, orgId: string, rules: PolicyRuleInput[]): Promise<void> {
   const now = Date.now();
-  ctx.sqlite.query("DELETE FROM model_policy_rules WHERE policy_id = ?").run(policyId);
+  await db.run("DELETE FROM model_policy_rules WHERE policy_id = ?", [policyId]);
   for (const rule of rules) {
-    ctx.sqlite
-      .query(
-        `INSERT INTO model_policy_rules (id, org_id, policy_id, effect, subject_type, subject_id, subject_role,
-          model_id, provider_id, limits, priority, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    await db.run(
+      `INSERT INTO model_policy_rules (id, org_id, policy_id, effect, subject_type, subject_id, subject_role,
+        model_id, provider_id, limits, priority, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         randomId(),
         orgId,
         policyId,
@@ -196,12 +190,13 @@ function replacePolicyRules(ctx: AppContext, policyId: string, orgId: string, ru
         rule.limits ? JSON.stringify(rule.limits) : null,
         rule.priority ?? 100,
         now,
-      );
+      ],
+    );
   }
 }
 
-function refreshConfig(ctx: AppContext, orgId: string): void {
-  writeOpencodeConfig(ctx, orgId);
+async function refreshConfig(ctx: AppContext, orgId: string): Promise<void> {
+  await writeOpencodeConfig(ctx, orgId);
 }
 
 function aliasFor(providerId: string, modelId: string): string {
@@ -209,73 +204,71 @@ function aliasFor(providerId: string, modelId: string): string {
 }
 
 /** 按 model id 列表 upsert（保留已有 display_name；新模型 display 用 id）。 */
-function upsertProviderModels(
-  ctx: AppContext,
+async function upsertProviderModels(
+  db: DatabasePort,
   provider: ProviderRow,
   modelIds: string[],
   orgId: string,
-): ProviderModelRow[] {
+): Promise<ProviderModelRow[]> {
   const now = Date.now();
   for (const modelId of modelIds) {
-    const existing = ctx.sqlite
-      .query<ProviderModelRow, [string, string]>(
-        "SELECT id, org_id, provider_id, provider_model_id, display_name, enabled, health FROM models WHERE provider_id = ? AND provider_model_id = ?",
-      )
-      .get(provider.id, modelId);
+    const existing = await db.get<ProviderModelRow>(
+      "SELECT id, org_id, provider_id, provider_model_id, display_name, enabled, health FROM models WHERE provider_id = ? AND provider_model_id = ?",
+      [provider.id, modelId],
+    );
     if (existing) {
-      ctx.sqlite.query("UPDATE models SET enabled = 1, health = 'healthy' WHERE id = ?").run(existing.id);
+      await db.run("UPDATE models SET enabled = 1, health = 'healthy' WHERE id = ?", [existing.id]);
       continue;
     }
-    ctx.sqlite
-      .query(
-        `INSERT INTO models (id, org_id, provider_id, provider_model_id, display_name, litellm_alias,
-          context_window, max_output, capabilities, enabled, health, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 0, 0, '[]', 1, 'healthy', ?)`,
-      )
-      .run(randomId(), provider.org_id ?? null, provider.id, modelId, modelId, aliasFor(provider.id, modelId), now);
+    await db.run(
+      `INSERT INTO models (id, org_id, provider_id, provider_model_id, display_name, litellm_alias,
+        context_window, max_output, capabilities, enabled, health, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 0, '[]', 1, 'healthy', ?)`,
+      [randomId(), provider.org_id ?? null, provider.id, modelId, modelId, aliasFor(provider.id, modelId), now],
+    );
   }
   void orgId;
-  return modelsOfProvider(ctx, provider.id);
+  return modelsOfProvider(db, provider.id);
 }
 
-function setDefaultModel(
-  ctx: AppContext,
+async function setDefaultModel(
+  db: DatabasePort,
   provider: ProviderRow,
   modelRef: string | null | undefined,
   orgId: string,
-): void {
+): Promise<void> {
   if (modelRef === undefined) return;
   if (modelRef === null || modelRef.trim() === "") {
-    ctx.sqlite.query("UPDATE model_providers SET default_model_id = NULL, updated_at = ? WHERE id = ?").run(Date.now(), provider.id);
+    await db.run("UPDATE model_providers SET default_model_id = NULL, updated_at = ? WHERE id = ?", [Date.now(), provider.id]);
     return;
   }
-  const models = modelsOfProvider(ctx, provider.id);
+  const models = await modelsOfProvider(db, provider.id);
   const model = models.find((item) => item.id === modelRef || item.provider_model_id === modelRef);
   if (!model) throw badRequest("default_model not found in provider models", { default_model: modelRef });
-  ctx.sqlite.query("UPDATE model_providers SET default_model_id = ?, updated_at = ? WHERE id = ?").run(model.id, Date.now(), provider.id);
+  await db.run("UPDATE model_providers SET default_model_id = ?, updated_at = ? WHERE id = ?", [model.id, Date.now(), provider.id]);
   void orgId;
 }
 
-function updateDefaultPolicy(ctx: AppContext, principal: Principal, defaultModelRowId: string | null): void {
+async function updateDefaultPolicy(db: DatabasePort, principal: Principal, defaultModelRowId: string | null): Promise<void> {
   if (!defaultModelRowId) return;
   const now = Date.now();
-  const policy = ctx.sqlite
-    .query<{ id: string }, [string]>(
-      "SELECT id FROM model_policies WHERE org_id = ? AND is_default = 1 AND enforcement != 'off' LIMIT 1",
-    )
-    .get(principal.orgId);
+  const policy = await db.get<{ id: string }>(
+    "SELECT id FROM model_policies WHERE org_id = ? AND is_default = 1 AND enforcement != 'off' LIMIT 1",
+    [principal.orgId],
+  );
   if (policy) {
-    ctx.sqlite
-      .query("UPDATE model_policies SET default_model_id = ?, version = version + 1, updated_at = ? WHERE id = ?")
-      .run(defaultModelRowId, now, policy.id);
+    await db.run("UPDATE model_policies SET default_model_id = ?, version = version + 1, updated_at = ? WHERE id = ?", [
+      defaultModelRowId,
+      now,
+      policy.id,
+    ]);
     return;
   }
-  ctx.sqlite
-    .query(
-      `INSERT INTO model_policies (id, org_id, name, description, default_model_id, is_default, enforcement, version, created_by, created_at, updated_at)
-       VALUES (?, ?, 'Default', 'Auto-created by model provider activation', ?, 1, 'enforce', 1, ?, ?, ?)`,
-    )
-    .run(randomId(), principal.orgId, defaultModelRowId, principal.userId, now, now);
+  await db.run(
+    `INSERT INTO model_policies (id, org_id, name, description, default_model_id, is_default, enforcement, version, created_by, created_at, updated_at)
+     VALUES (?, ?, 'Default', 'Auto-created by model provider activation', ?, 1, 'enforce', 1, ?, ?, ?)`,
+    [randomId(), principal.orgId, defaultModelRowId, principal.userId, now, now],
+  );
 }
 
 interface TestResult {
@@ -298,8 +291,9 @@ async function testProvider(
   const secret = secretKeyFor(ctx.env);
   const apiKey = decryptSecret(secret, provider.api_key_cipher);
   const started = Date.now();
+  const markDown = () => ctx.dbPort.run("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?", [Date.now(), provider.id]);
   if (!apiKey) {
-    ctx.sqlite.query("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?").run(Date.now(), provider.id);
+    await markDown();
     return { ok: false, latency_ms: 0, models: [], request_id: requestId, error_code: "missing_api_key", message: "provider has no stored api key" };
   }
   const url = `${provider.base_url.replace(/\/+$/u, "")}/models`;
@@ -311,7 +305,7 @@ async function testProvider(
     });
     const latency = Date.now() - started;
     if (!response.ok) {
-      ctx.sqlite.query("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?").run(Date.now(), provider.id);
+      await markDown();
       return {
         ok: false,
         latency_ms: latency,
@@ -328,7 +322,7 @@ async function testProvider(
         ? ((payload as { data: unknown[] }).data)
         : null;
     if (!rawList) {
-      ctx.sqlite.query("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?").run(Date.now(), provider.id);
+      await markDown();
       return { ok: false, latency_ms: latency, models: [], request_id: requestId, error_code: "invalid_response", message: "expected OpenAI-compatible {data:[...]}" };
     }
     const models = rawList
@@ -344,25 +338,28 @@ async function testProvider(
       })
       .filter((item): item is { id: string; name: string } => item !== undefined);
     if (models.length === 0) {
-      ctx.sqlite.query("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?").run(Date.now(), provider.id);
+      await markDown();
       return { ok: false, latency_ms: latency, models: [], request_id: requestId, error_code: "no_models", message: "provider returned no models" };
     }
     const now = Date.now();
-    upsertProviderModels(ctx, provider, models.map((model) => model.id), requestedOrgId);
-    ctx.sqlite
-      .query("UPDATE model_providers SET health = 'healthy', last_check_at = ?, models_synced_at = ?, updated_at = ? WHERE id = ?")
-      .run(now, now, now, provider.id);
-    const refreshed = providerRow(ctx, provider.id);
+    await upsertProviderModels(ctx.dbPort, provider, models.map((model) => model.id), requestedOrgId);
+    await ctx.dbPort.run("UPDATE model_providers SET health = 'healthy', last_check_at = ?, models_synced_at = ?, updated_at = ? WHERE id = ?", [
+      now,
+      now,
+      now,
+      provider.id,
+    ]);
+    const refreshed = await providerRow(ctx.dbPort, provider.id);
     if (refreshed && !refreshed.default_model_id) {
-      const first = modelsOfProvider(ctx, provider.id)[0];
-      if (first) setDefaultModel(ctx, refreshed, first.id, requestedOrgId);
+      const first = (await modelsOfProvider(ctx.dbPort, provider.id))[0];
+      if (first) await setDefaultModel(ctx.dbPort, refreshed, first.id, requestedOrgId);
     }
-    refreshConfig(ctx, requestedOrgId);
+    await refreshConfig(ctx, requestedOrgId);
     void mode;
     return { ok: true, latency_ms: latency, models, request_id: requestId };
   } catch (error) {
     const latency = Date.now() - started;
-    ctx.sqlite.query("UPDATE model_providers SET health = 'down', last_check_at = ? WHERE id = ?").run(Date.now(), provider.id);
+    await markDown();
     const isTimeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
     return {
       ok: false,
@@ -386,49 +383,45 @@ function normalizeKind(kind: string, presetId: string | undefined): { kind: stri
 export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void {
   // ---------------- presets（G4 model-center）
   app.get("/api/v1/model-provider-presets", async (request) => {
-    requireSession(ctx, request);
+    await requireSession(ctx, request);
     return { items: MODEL_PROVIDER_PRESETS, request_id: currentRequestId(request) };
   });
 
   // ---------------- providers
   app.get("/api/v1/model-providers", async (request) => {
-    const principal = requireSession(ctx, request);
-    const rows = ctx.sqlite
-      .query<ProviderRow, [string]>(
-        "SELECT * FROM model_providers WHERE (org_id IS NULL OR org_id = ?) ORDER BY is_active DESC, created_at",
-      )
-      .all(principal.orgId);
+    const principal = await requireSession(ctx, request);
+    const rows = await ctx.dbPort.all<ProviderRow>(
+      "SELECT * FROM model_providers WHERE (org_id IS NULL OR org_id = ?) ORDER BY is_active DESC, created_at",
+      [principal.orgId],
+    );
     // 组织内已有激活 provider 时，全局 seed provider 不再展示为 active（保持"列表内唯一 active"）
     const hasOrgActive = rows.some((row) => row.org_id !== null && row.is_active === 1);
-    const items = rows.map((row) =>
-      serializeProvider(ctx, row, row.is_active === 1 && (row.org_id !== null || !hasOrgActive)),
+    const items = await Promise.all(
+      rows.map((row) => serializeProvider(ctx, row, row.is_active === 1 && (row.org_id !== null || !hasOrgActive))),
     );
     return { items, next_cursor: null, request_id: currentRequestId(request) };
   });
 
   app.post("/api/v1/model-providers", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const body = parseInput(createProviderSchema, request.body ?? {});
     const apiKey = body.api_key ?? body.credentials?.api_key;
-    const existing = ctx.sqlite
-      .query<{ id: string }, [string, string]>(
-        "SELECT id FROM model_providers WHERE ifnull(org_id,'') = ? AND name = ?",
-      )
-      .get(principal.orgId, body.name);
+    const existing = await ctx.dbPort.get<{ id: string }>(
+      "SELECT id FROM model_providers WHERE COALESCE(org_id,'') = ? AND name = ?",
+      [principal.orgId, body.name],
+    );
     if (existing) throw conflict("provider already exists", "ws_quota_exceeded");
     const now = Date.now();
     const id = randomId();
     const secret = secretKeyFor(ctx.env);
     const normalized = normalizeKind(body.kind, body.preset_id);
-    ctx.sqlite
-      .query(
-        `INSERT INTO model_providers (id, org_id, name, kind, base_url, region, credential_ref, enabled, health, settings,
-          api_key_cipher, default_model_id, is_active, preset_id, models_synced_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'unknown', '{}', ?, NULL, 0, ?, NULL, ?, ?)`,
-      )
-      .run(
+    await ctx.dbPort.run(
+      `INSERT INTO model_providers (id, org_id, name, kind, base_url, region, credential_ref, enabled, health, settings,
+        api_key_cipher, default_model_id, is_active, preset_id, models_synced_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'unknown', '{}', ?, NULL, 0, ?, NULL, ?, ?)`,
+      [
         id,
         principal.orgId,
         body.name,
@@ -440,19 +433,20 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
         normalized.presetId,
         now,
         now,
-      );
-    let created = providerRow(ctx, id);
+      ],
+    );
+    let created = await providerRow(ctx.dbPort, id);
     if (!created) throw notFound("provider not found");
     if (body.models && body.models.length > 0) {
-      upsertProviderModels(ctx, created, body.models, principal.orgId);
-      created = providerRow(ctx, id) ?? created;
+      await upsertProviderModels(ctx.dbPort, created, body.models, principal.orgId);
+      created = (await providerRow(ctx.dbPort, id)) ?? created;
     }
     if (body.default_model) {
-      setDefaultModel(ctx, created, body.default_model, principal.orgId);
-      created = providerRow(ctx, id) ?? created;
+      await setDefaultModel(ctx.dbPort, created, body.default_model, principal.orgId);
+      created = (await providerRow(ctx.dbPort, id)) ?? created;
     }
-    refreshConfig(ctx, principal.orgId);
-    auditFromRequest(ctx.sqlite, {
+    await refreshConfig(ctx, principal.orgId);
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.provider.create",
@@ -461,26 +455,24 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       outcome: "success",
       detail: { name: body.name, kind: normalized.kind, preset_id: normalized.presetId },
     });
-    return reply.code(201).send(serializeProvider(ctx, created));
+    return reply.code(201).send(await serializeProvider(ctx, created));
   });
 
   app.patch("/api/v1/model-providers/:providerId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const body = parseInput(updateProviderSchema, request.body ?? {});
-    let provider = requireAccessibleProvider(ctx, principal, params.providerId);
+    let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const now = Date.now();
     try {
-      ctx.sqlite
-        .query(
-          `UPDATE model_providers SET
-            name = COALESCE(?, name), base_url = COALESCE(?, base_url), region = COALESCE(?, region),
-            enabled = COALESCE(?, enabled), preset_id = COALESCE(?, preset_id), updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
+      await ctx.dbPort.run(
+        `UPDATE model_providers SET
+          name = COALESCE(?, name), base_url = COALESCE(?, base_url), region = COALESCE(?, region),
+          enabled = COALESCE(?, enabled), preset_id = COALESCE(?, preset_id), updated_at = ?
+         WHERE id = ?`,
+        [
           body.name ?? null,
           body.base_url ?? null,
           body.region === undefined ? null : body.region,
@@ -488,24 +480,27 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
           body.preset_id === undefined ? null : body.preset_id,
           now,
           provider.id,
-        );
+        ],
+      );
     } catch {
       throw conflict("provider name already exists", "ws_quota_exceeded");
     }
     if (body.api_key && body.api_key.length > 0) {
-      ctx.sqlite
-        .query("UPDATE model_providers SET api_key_cipher = ?, credential_ref = NULL, updated_at = ? WHERE id = ?")
-        .run(encryptSecret(secretKeyFor(ctx.env), body.api_key), now, provider.id);
+      await ctx.dbPort.run("UPDATE model_providers SET api_key_cipher = ?, credential_ref = NULL, updated_at = ? WHERE id = ?", [
+        encryptSecret(secretKeyFor(ctx.env), body.api_key),
+        now,
+        provider.id,
+      ]);
     }
-    provider = providerRow(ctx, provider.id) ?? provider;
+    provider = (await providerRow(ctx.dbPort, provider.id)) ?? provider;
     if (body.models) {
-      ctx.sqlite.query("DELETE FROM models WHERE provider_id = ?").run(provider.id);
-      upsertProviderModels(ctx, provider, body.models, principal.orgId);
-      provider = providerRow(ctx, provider.id) ?? provider;
+      await ctx.dbPort.run("DELETE FROM models WHERE provider_id = ?", [provider.id]);
+      await upsertProviderModels(ctx.dbPort, provider, body.models, principal.orgId);
+      provider = (await providerRow(ctx.dbPort, provider.id)) ?? provider;
     }
-    if (body.default_model !== undefined) setDefaultModel(ctx, provider, body.default_model, principal.orgId);
-    refreshConfig(ctx, principal.orgId);
-    auditFromRequest(ctx.sqlite, {
+    if (body.default_model !== undefined) await setDefaultModel(ctx.dbPort, provider, body.default_model, principal.orgId);
+    await refreshConfig(ctx, principal.orgId);
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.provider.update",
@@ -514,32 +509,32 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       outcome: "success",
       detail: { fields: Object.keys(body) },
     });
-    return serializeProvider(ctx, providerRow(ctx, provider.id) ?? provider);
+    return serializeProvider(ctx, (await providerRow(ctx.dbPort, provider.id)) ?? provider);
   });
 
   app.delete("/api/v1/model-providers/:providerId", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = requireAccessibleProvider(ctx, principal, params.providerId);
-    const models = modelsOfProvider(ctx, provider.id);
+    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    const models = await modelsOfProvider(ctx.dbPort, provider.id);
     const aliases = new Set(models.flatMap((model) => [model.provider_model_id, aliasFor(provider.id, model.provider_model_id)]));
-    const referenced = ctx.sqlite
-      .query<{ id: string; model_default: string | null }, [string]>(
+    const referenced = (
+      await ctx.dbPort.all<{ id: string; model_default: string | null }>(
         "SELECT id, model_default FROM workspaces WHERE org_id = ? AND deleted_at IS NULL AND model_default IS NOT NULL",
+        [principal.orgId],
       )
-      .all(principal.orgId)
-      .filter((row) => row.model_default !== null && aliases.has(row.model_default));
+    ).filter((row) => row.model_default !== null && aliases.has(row.model_default));
     if (referenced.length > 0) {
       throw conflict("provider is referenced by workspaces");
     }
-    ctx.sqlite.transaction(() => {
-      ctx.sqlite.query("DELETE FROM models WHERE provider_id = ?").run(provider.id);
-      ctx.sqlite.query("DELETE FROM model_providers WHERE id = ?").run(provider.id);
-    })();
-    refreshConfig(ctx, principal.orgId);
-    auditFromRequest(ctx.sqlite, {
+    await ctx.dbPort.transaction(async (tx) => {
+      await tx.run("DELETE FROM models WHERE provider_id = ?", [provider.id]);
+      await tx.run("DELETE FROM model_providers WHERE id = ?", [provider.id]);
+    });
+    await refreshConfig(ctx, principal.orgId);
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.provider.delete",
@@ -552,13 +547,13 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   });
 
   app.post("/api/v1/model-providers/:providerId/test", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = requireAccessibleProvider(ctx, principal, params.providerId);
+    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const result = await testProvider(ctx, request, provider, "test", principal.orgId);
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.provider.test",
@@ -571,42 +566,41 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   });
 
   app.post("/api/v1/model-providers/:providerId/sync", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    const provider = requireAccessibleProvider(ctx, principal, params.providerId);
-    const result = await testProvider(ctx, request, provider, "sync", principal.orgId);
-    return result;
+    const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
+    return testProvider(ctx, request, provider, "sync", principal.orgId);
   });
 
   app.post("/api/v1/model-providers/:providerId/activate", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
-    let provider = requireAccessibleProvider(ctx, principal, params.providerId);
+    let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const now = Date.now();
-    ctx.sqlite.transaction(() => {
+    await ctx.dbPort.transaction(async (tx) => {
       // 不做跨租户写：org provider 只清本 org；global provider 只清 global。
       // 列表/配置按「org 优先，global 仅在 org 无 active 时视为 active」计算（见 GET /model-providers）。
       if (provider.org_id === null) {
-        ctx.sqlite.query("UPDATE model_providers SET is_active = 0 WHERE is_active = 1 AND org_id IS NULL").run();
+        await tx.run("UPDATE model_providers SET is_active = 0 WHERE is_active = 1 AND org_id IS NULL");
       } else {
-        ctx.sqlite.query("UPDATE model_providers SET is_active = 0 WHERE is_active = 1 AND org_id = ?").run(principal.orgId);
+        await tx.run("UPDATE model_providers SET is_active = 0 WHERE is_active = 1 AND org_id = ?", [principal.orgId]);
       }
-      ctx.sqlite.query("UPDATE model_providers SET is_active = 1, updated_at = ? WHERE id = ?").run(now, provider.id);
-    })();
-    provider = providerRow(ctx, provider.id) ?? provider;
-    let first = modelsOfProvider(ctx, provider.id)[0];
+      await tx.run("UPDATE model_providers SET is_active = 1, updated_at = ? WHERE id = ?", [now, provider.id]);
+    });
+    provider = (await providerRow(ctx.dbPort, provider.id)) ?? provider;
+    let first = (await modelsOfProvider(ctx.dbPort, provider.id))[0];
     if (!provider.default_model_id && first) {
-      setDefaultModel(ctx, provider, first.id, principal.orgId);
-      provider = providerRow(ctx, provider.id) ?? provider;
-      first = modelsOfProvider(ctx, provider.id)[0];
+      await setDefaultModel(ctx.dbPort, provider, first.id, principal.orgId);
+      provider = (await providerRow(ctx.dbPort, provider.id)) ?? provider;
+      first = (await modelsOfProvider(ctx.dbPort, provider.id))[0];
     }
-    updateDefaultPolicy(ctx, principal, provider.default_model_id ?? first?.id ?? null);
-    refreshConfig(ctx, principal.orgId);
-    auditFromRequest(ctx.sqlite, {
+    await updateDefaultPolicy(ctx.dbPort, principal, provider.default_model_id ?? first?.id ?? null);
+    await refreshConfig(ctx, principal.orgId);
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.provider.activate",
@@ -615,12 +609,12 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       outcome: "success",
       detail: { default_model_id: provider.default_model_id },
     });
-    return serializeProvider(ctx, providerRow(ctx, provider.id) ?? provider);
+    return serializeProvider(ctx, (await providerRow(ctx.dbPort, provider.id)) ?? provider);
   });
 
   // ---------------- config preview（G4 model-center）
   app.get("/api/v1/model-config/preview", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireRole(principal, ["owner", "admin"]);
     // 与下发文件同构；apiKey 已脱敏（明文仅存在于 OPENCODE_CONFIG_OUT 写盘文件）
     return previewOpencodeConfig(ctx, principal.orgId);
@@ -628,17 +622,17 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
 
   // ---------------- models
   app.get("/api/v1/models", async (request) => {
-    const principal = requireSession(ctx, request);
-    const resolved = resolvePolicy(ctx.sqlite, principal);
+    const principal = await requireSession(ctx, request);
+    const resolved = await resolvePolicy(ctx.dbPort, principal);
     const isAdmin = principal.role === "owner" || principal.role === "admin";
     const query = parseInput(
       z.object({ capability: z.string().optional(), enabled: z.enum(["true", "false"]).optional() }),
       request.query ?? {},
       "query",
     );
-    let models = listEnabledModels(ctx.sqlite, principal.orgId);
+    let models = await listEnabledModels(ctx.dbPort, principal.orgId);
     if (query.capability) {
-      models = models.filter((model) => parseJson<string[]>(model.capabilities, []).includes(query.capability!));
+      models = models.filter((model) => jsonArray(model.capabilities).includes(query.capability!));
     }
     const items = models
       .filter((model) => isAdmin || resolved.allowedModelIds.has(model.id))
@@ -647,11 +641,11 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   });
 
   app.get("/api/v1/models/:modelId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ modelId: z.string().uuid() }), request.params, "params");
-    const model = listEnabledModels(ctx.sqlite, principal.orgId).find((item) => item.id === params.modelId);
+    const model = (await listEnabledModels(ctx.dbPort, principal.orgId)).find((item) => item.id === params.modelId);
     if (!model) throw notFound("Model not found");
-    const resolved = resolvePolicy(ctx.sqlite, principal);
+    const resolved = await resolvePolicy(ctx.dbPort, principal);
     const isAdmin = principal.role === "owner" || principal.role === "admin";
     if (!isAdmin && !resolved.allowedModelIds.has(model.id)) throw notFound("Model not found");
     return serializeModel(model, true);
@@ -659,31 +653,31 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
 
   // ---------------- policies
   app.get("/api/v1/model-policies", async (request) => {
-    const principal = requireSession(ctx, request);
-    const rows = ctx.sqlite
-      .query<PolicyRow, [string]>("SELECT * FROM model_policies WHERE org_id = ? ORDER BY is_default DESC, created_at")
-      .all(principal.orgId);
-    return { items: rows.map((row) => serializePolicy(ctx.sqlite, row)), next_cursor: null, request_id: currentRequestId(request) };
+    const principal = await requireSession(ctx, request);
+    const rows = await ctx.dbPort.all<PolicyRow>(
+      "SELECT * FROM model_policies WHERE org_id = ? ORDER BY is_default DESC, created_at",
+      [principal.orgId],
+    );
+    const items = await Promise.all(rows.map((row) => serializePolicy(ctx.dbPort, row)));
+    return { items, next_cursor: null, request_id: currentRequestId(request) };
   });
 
   app.post("/api/v1/model-policies", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const body = parseInput(createPolicySchema, request.body ?? {});
     const now = Date.now();
     const id = randomId();
-    ctx.sqlite.transaction(() => {
+    await ctx.dbPort.transaction(async (tx) => {
       if (body.is_default !== false) {
-        ctx.sqlite.query("UPDATE model_policies SET is_default = 0 WHERE org_id = ?").run(principal.orgId);
+        await tx.run("UPDATE model_policies SET is_default = 0 WHERE org_id = ?", [principal.orgId]);
       }
-      ctx.sqlite
-        .query(
-          `INSERT INTO model_policies (id, org_id, name, description, default_model_id, is_default, enforcement,
-            cost_budget_usd, version, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-        )
-        .run(
+      await tx.run(
+        `INSERT INTO model_policies (id, org_id, name, description, default_model_id, is_default, enforcement,
+          cost_budget_usd, version, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        [
           id,
           principal.orgId,
           body.name,
@@ -695,10 +689,11 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
           principal.userId,
           now,
           now,
-        );
-      replacePolicyRules(ctx, id, principal.orgId, body.rules as PolicyRuleInput[]);
-    })();
-    auditFromRequest(ctx.sqlite, {
+        ],
+      );
+      await replacePolicyRules(tx, id, principal.orgId, body.rules as PolicyRuleInput[]);
+    });
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.policy.create",
@@ -707,33 +702,31 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       outcome: "success",
       detail: { name: body.name, rules: body.rules.length },
     });
-    return reply.code(201).send(serializePolicy(ctx.sqlite, policyRow(ctx, principal.orgId, id)));
+    return reply.code(201).send(await serializePolicy(ctx.dbPort, await policyRow(ctx.dbPort, principal.orgId, id)));
   });
 
   app.get("/api/v1/model-policies/:policyId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
-    return serializePolicy(ctx.sqlite, policyRow(ctx, principal.orgId, params.policyId));
+    return serializePolicy(ctx.dbPort, await policyRow(ctx.dbPort, principal.orgId, params.policyId));
   });
 
   app.put("/api/v1/model-policies/:policyId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
     const body = parseInput(replacePolicySchema, request.body ?? {});
-    const row = policyRow(ctx, principal.orgId, params.policyId);
+    const row = await policyRow(ctx.dbPort, principal.orgId, params.policyId);
     const now = Date.now();
-    ctx.sqlite.transaction(() => {
+    await ctx.dbPort.transaction(async (tx) => {
       if (body.is_default === true) {
-        ctx.sqlite.query("UPDATE model_policies SET is_default = 0 WHERE org_id = ?").run(principal.orgId);
+        await tx.run("UPDATE model_policies SET is_default = 0 WHERE org_id = ?", [principal.orgId]);
       }
-      ctx.sqlite
-        .query(
-          `UPDATE model_policies SET name = ?, description = ?, default_model_id = ?, is_default = ?, enforcement = ?,
-            cost_budget_usd = ?, version = version + 1, updated_at = ? WHERE id = ?`,
-        )
-        .run(
+      await tx.run(
+        `UPDATE model_policies SET name = ?, description = ?, default_model_id = ?, is_default = ?, enforcement = ?,
+          cost_budget_usd = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+        [
           body.name ?? row.name,
           body.description ?? row.description,
           body.default_model_id ?? row.default_model_id,
@@ -742,10 +735,11 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
           body.cost_budget_usd ?? row.cost_budget_usd,
           now,
           row.id,
-        );
-      if (body.rules) replacePolicyRules(ctx, row.id, principal.orgId, body.rules as PolicyRuleInput[]);
-    })();
-    auditFromRequest(ctx.sqlite, {
+        ],
+      );
+      if (body.rules) await replacePolicyRules(tx, row.id, principal.orgId, body.rules as PolicyRuleInput[]);
+    });
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "model.policy.update",
@@ -754,24 +748,21 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
       outcome: "success",
       detail: { rules: body.rules?.length ?? null },
     });
-    return serializePolicy(ctx.sqlite, policyRow(ctx, principal.orgId, row.id));
+    return serializePolicy(ctx.dbPort, await policyRow(ctx.dbPort, principal.orgId, row.id));
   });
 
   app.post("/api/v1/model-policies/:policyId/preview", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
-    policyRow(ctx, principal.orgId, params.policyId);
-    const resolved = resolvePolicy(ctx.sqlite, principal);
-    const users = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'")
-      .get(principal.orgId);
-    const workspaces = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM workspaces WHERE org_id = ? AND deleted_at IS NULL")
-      .get(principal.orgId);
+    await policyRow(ctx.dbPort, principal.orgId, params.policyId);
+    const resolved = await resolvePolicy(ctx.dbPort, principal);
+    void resolved;
+    const users = await ctx.dbPort.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'", [principal.orgId]);
+    const workspaces = await ctx.dbPort.get<{ c: number }>("SELECT COUNT(*) AS c FROM workspaces WHERE org_id = ? AND deleted_at IS NULL", [principal.orgId]);
     return {
-      affected_users: users?.c ?? 0,
-      affected_workspaces: workspaces?.c ?? 0,
+      affected_users: Number(users?.c ?? 0),
+      affected_workspaces: Number(workspaces?.c ?? 0),
       newly_allowed: [],
       newly_denied: [],
       default_model_changed: false,

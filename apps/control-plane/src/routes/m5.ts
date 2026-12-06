@@ -4,6 +4,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
+import type { DatabasePort } from "../db/port";
 import { ApiError } from "../lib/errors";
 import { randomId } from "../lib/crypto";
 import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
@@ -21,25 +22,68 @@ function requireOrgAccess(principal: Principal, orgId: string): void {
   if (principal.orgId !== orgId) throw new ApiError({ code: "not_found", status: 404, message: "organization not found" });
 }
 
-function quotaOf(ctx: AppContext, orgId: string): OrgQuota {
-  const row = ctx.sqlite
-    .query<{ workspaces: number; members: number; budget_usd: number; mcp_servers: number }, [string]>(
-      "SELECT workspaces, members, budget_usd, mcp_servers FROM org_quotas WHERE org_id = ?",
-    )
-    .get(orgId);
+async function quotaOf(ctx: AppContext, orgId: string): Promise<OrgQuota> {
+  const row = await ctx.dbPort.get<{ workspaces: number; members: number; budget_usd: number | string; mcp_servers: number }>(
+    "SELECT workspaces, members, budget_usd, mcp_servers FROM org_quotas WHERE org_id = ?",
+    [orgId],
+  );
   return row
-    ? { workspaces: row.workspaces, members: row.members, budget_usd: row.budget_usd, mcp_servers: row.mcp_servers }
+    ? { workspaces: row.workspaces, members: row.members, budget_usd: Number(row.budget_usd), mcp_servers: row.mcp_servers }
     : { workspaces: 10, members: 50, budget_usd: 100, mcp_servers: 20 };
 }
 
-function saveQuota(ctx: AppContext, orgId: string, quota: OrgQuota): void {
-  ctx.sqlite
-    .query(
-      `INSERT INTO org_quotas (org_id, workspaces, members, budget_usd, mcp_servers, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(org_id) DO UPDATE SET workspaces = excluded.workspaces, members = excluded.members, budget_usd = excluded.budget_usd, mcp_servers = excluded.mcp_servers, updated_at = excluded.updated_at`,
-    )
-    .run(orgId, quota.workspaces, quota.members, quota.budget_usd, quota.mcp_servers, Date.now());
+async function saveQuota(ctx: AppContext, orgId: string, quota: OrgQuota): Promise<void> {
+  await ctx.dbPort.run(
+    `INSERT INTO org_quotas (org_id, workspaces, members, budget_usd, mcp_servers, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(org_id) DO UPDATE SET workspaces = excluded.workspaces, members = excluded.members,
+       budget_usd = excluded.budget_usd, mcp_servers = excluded.mcp_servers, updated_at = excluded.updated_at`,
+    [orgId, quota.workspaces, quota.members, quota.budget_usd, quota.mcp_servers, Date.now()],
+  );
+}
+
+/** New org members join the org default team; Team is P0-mandatory but not a security boundary. */
+async function addToDefaultTeam(tx: DatabasePort, orgId: string, userId: string, role: string): Promise<void> {
+  const teamId = await tx.get<{ id: string }>("SELECT id FROM teams WHERE org_id = ? AND is_default = TRUE LIMIT 1", [orgId]);
+  if (!teamId) return;
+  const teamRole = role === "owner" || role === "admin" ? "team_admin" : "viewer";
+  await tx.run(
+    `INSERT INTO team_members (id, org_id, team_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (team_id, user_id) DO NOTHING`,
+    [randomId(), orgId, teamId.id, userId, teamRole, Date.now()],
+  );
+}
+
+async function addMember(
+  ctx: AppContext,
+  orgId: string,
+  email: string,
+  role: "owner" | "admin" | "member" | "viewer",
+  invitedBy: string,
+): Promise<{ id: string; member_id: string; user_id: string; email: string; role: string }> {
+  const now = Date.now();
+  const memberId = randomId();
+  const userId = await ctx.dbPort.withTenant(orgId, async (tx) => {
+    const existing = await tx.get<{ id: string }>("SELECT id FROM users WHERE email = ?", [email]);
+    const id = existing?.id ?? randomId();
+    if (!existing) {
+      await tx.run("INSERT INTO users (id, email, display_name, locale, status, created_at) VALUES (?, ?, ?, 'zh-CN', 'active', ?)", [
+        id,
+        email,
+        email.split("@")[0]!,
+        now,
+      ]);
+    }
+    const membership = await tx.get<{ id: string }>("SELECT id FROM memberships WHERE org_id = ? AND user_id = ?", [orgId, id]);
+    if (membership) throw new ApiError({ code: "conflict", status: 409, message: "member already exists" });
+    await tx.run(
+      "INSERT INTO memberships (id, org_id, user_id, role, status, invited_by, invited_at, joined_at, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)",
+      [memberId, orgId, id, role, invitedBy, now, now, now],
+    );
+    await addToDefaultTeam(tx, orgId, id, role);
+    return id;
+  });
+  return { id: memberId, member_id: memberId, user_id: userId, email, role };
 }
 
 function maskText(text: string): string {
@@ -52,15 +96,17 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   const proxyMemory = async (request: FastifyRequest, reply: { code: (n: number) => { send: (b?: unknown) => unknown } }, upstreamPath: string) => {
     let principal: Principal;
     try {
-      principal = requireSession(ctx, request);
+      principal = await requireSession(ctx, request);
     } catch {
       const auth = typeof request.headers.authorization === "string" ? request.headers.authorization : "";
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
       if (!token || token !== ctx.env.MEMORY_API_KEY) throw new ApiError({ code: "unauthorized", status: 401, message: "authentication required" });
       principal = {
+        kind: "session",
         orgId: typeof request.headers["x-oc-org-id"] === "string" ? request.headers["x-oc-org-id"] : "local-memory-org",
         userId: "memory-api-key",
         role: "viewer",
+        scopes: ["*"],
       } as Principal;
     }
     const write = !["GET", "HEAD"].includes(request.method);
@@ -90,7 +136,7 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     }
     if (write) {
       try {
-        auditFromRequest(ctx.sqlite, {
+        auditFromRequest(ctx, {
           request,
           principal,
           action: `memory.proxy.${request.method.toLowerCase()}`,
@@ -129,7 +175,6 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   memoryProxyRoutes("/api/v1/memories", "/v1/memories");
   memoryProxyRoutes("/api/v1/experiences", "/api/v1/experiences");
 
-
   const probeService = async (name: string, url: string | undefined) => {
     if (!url) return { name, status: "degraded" as const };
     try {
@@ -141,35 +186,31 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   };
 
   const overview = async (request: FastifyRequest) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const range = String((request.query as { range?: string }).range ?? "24h");
     if (!["1h", "6h", "24h", "7d"].includes(range)) throw new ApiError({ code: "validation_failed", status: 400, message: "invalid range" });
     const windowMs = range === "1h" ? 3_600_000 : range === "6h" ? 21_600_000 : range === "7d" ? 604_800_000 : 86_400_000;
     const since = Date.now() - windowMs;
-    const workspaces = ctx.sqlite
-      .query<{ total: number; ready: number }, [string]>(
-        "SELECT COUNT(*) AS total, SUM(CASE WHEN state = 'ready' THEN 1 ELSE 0 END) AS ready FROM workspaces WHERE org_id = ? AND deleted_at IS NULL",
-      )
-      .get(principal.orgId);
-    const usage = ctx.sqlite
-      .query<{ tokens: number; cost: number; errors: number; requests: number }, [string, number]>(
-        `SELECT COALESCE(SUM(tokens_input + tokens_output), 0) AS tokens,
-                COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS cost,
-                COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS errors,
-                COUNT(*) AS requests
-         FROM usage_records WHERE org_id = ? AND occurred_at >= ?`,
-      )
-      .get(principal.orgId, since);
-    const mcpCalls = ctx.sqlite
-      .query<{ total: number; denied: number }, [string, number]>(
-        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0) AS denied FROM mcp_call_logs WHERE org_id = ? AND created_at >= ?",
-      )
-      .get(principal.orgId, since);
-    const evalRuns = ctx.sqlite
-      .query<{ total: number }, [string, number]>(
-        "SELECT COUNT(*) AS total FROM audit_logs WHERE org_id = ? AND action LIKE 'eval.%' AND created_at >= ?",
-      )
-      .get(principal.orgId, since);
+    const workspaces = await ctx.dbPort.get<{ total: number | string; ready: number | string | null }>(
+      "SELECT COUNT(*) AS total, SUM(CASE WHEN state = 'ready' THEN 1 ELSE 0 END) AS ready FROM workspaces WHERE org_id = ? AND deleted_at IS NULL",
+      [principal.orgId],
+    );
+    const usage = await ctx.dbPort.get<{ tokens: number | string; cost: number | string; errors: number | string; requests: number | string }>(
+      `SELECT COALESCE(SUM(tokens_input + tokens_output), 0) AS tokens,
+              COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS cost,
+              COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0) AS errors,
+              COUNT(*) AS requests
+       FROM usage_records WHERE org_id = ? AND occurred_at >= ?`,
+      [principal.orgId, since],
+    );
+    const mcpCalls = await ctx.dbPort.get<{ total: number | string; denied: number | string }>(
+      "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'denied' THEN 1 ELSE 0 END), 0) AS denied FROM mcp_call_logs WHERE org_id = ? AND created_at >= ?",
+      [principal.orgId, since],
+    );
+    const evalRuns = await ctx.dbPort.get<{ total: number | string }>(
+      "SELECT COUNT(*) AS total FROM audit_logs WHERE org_id = ? AND action LIKE 'eval.%' AND created_at >= ?",
+      [principal.orgId, since],
+    );
     const services = await Promise.all([
       Promise.resolve({ name: "control-plane", status: "ok" as const }),
       probeService("mcp-hub", ctx.env.MCP_HUB_URL),
@@ -185,10 +226,15 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     return {
       range,
       qps: 0,
-      workspaces: { total: workspaces?.total ?? 0, ready: workspaces?.ready ?? 0 },
-      usage: { tokens: usage?.tokens ?? 0, cost_usd: usage?.cost ?? 0, errors: usage?.errors ?? 0, requests: usage?.requests ?? 0 },
-      mcp: { calls: mcpCalls?.total ?? 0, denied: mcpCalls?.denied ?? 0 },
-      eval: { runs: evalRuns?.total ?? 0 },
+      workspaces: { total: Number(workspaces?.total ?? 0), ready: Number(workspaces?.ready ?? 0) },
+      usage: {
+        tokens: Number(usage?.tokens ?? 0),
+        cost_usd: Number(usage?.cost ?? 0),
+        errors: Number(usage?.errors ?? 0),
+        requests: Number(usage?.requests ?? 0),
+      },
+      mcp: { calls: Number(mcpCalls?.total ?? 0), denied: Number(mcpCalls?.denied ?? 0) },
+      eval: { runs: Number(evalRuns?.total ?? 0) },
       services,
       degraded: services.some((service) => service.status !== "ok"),
       request_id: currentRequestId(request),
@@ -196,7 +242,7 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   };
   app.get("/api/v1/observability/overview", overview);
   app.get("/api/v1/observability/timeseries", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const query = request.query as { metric?: string; window?: string; range?: string; step?: string };
     const metric = query.metric ?? "tokens";
     if (!["requests", "tokens", "cost", "runs"].includes(metric)) throw new ApiError({ code: "validation_failed", status: 400, message: "invalid metric" });
@@ -208,20 +254,18 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     const bucketSeconds = 3600;
     const rows =
       metric === "runs"
-        ? ctx.sqlite
-            .query<{ bucket: number; value: number }, [string, number]>(
-              "SELECT CAST(created_at / 3600000 AS INTEGER) * 3600 AS bucket, COUNT(*) AS value FROM audit_logs WHERE org_id = ? AND action LIKE 'eval.%' AND created_at >= ? GROUP BY bucket ORDER BY bucket",
-            )
-            .all(principal.orgId, since)
-        : ctx.sqlite
-            .query<{ bucket: number; value: number }, [string, number]>(
-              metric === "cost"
-                ? "SELECT CAST(occurred_at / 3600000 AS INTEGER) * 3600 AS bucket, COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket"
-                : metric === "requests"
-                  ? "SELECT CAST(occurred_at / 3600000 AS INTEGER) * 3600 AS bucket, COUNT(*) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket"
-                  : "SELECT CAST(occurred_at / 3600000 AS INTEGER) * 3600 AS bucket, COALESCE(SUM(tokens_input + tokens_output), 0) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket",
-            )
-            .all(principal.orgId, since);
+        ? await ctx.dbPort.all<{ bucket: number | string; value: number | string }>(
+            "SELECT CAST(created_at / 3600000 AS BIGINT) * 3600 AS bucket, COUNT(*) AS value FROM audit_logs WHERE org_id = ? AND action LIKE 'eval.%' AND created_at >= ? GROUP BY bucket ORDER BY bucket",
+            [principal.orgId, since],
+          )
+        : await ctx.dbPort.all<{ bucket: number | string; value: number | string }>(
+            metric === "cost"
+              ? "SELECT CAST(occurred_at / 3600000 AS BIGINT) * 3600 AS bucket, COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket"
+              : metric === "requests"
+                ? "SELECT CAST(occurred_at / 3600000 AS BIGINT) * 3600 AS bucket, COUNT(*) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket"
+                : "SELECT CAST(occurred_at / 3600000 AS BIGINT) * 3600 AS bucket, COALESCE(SUM(tokens_input + tokens_output), 0) AS value FROM usage_records WHERE org_id = ? AND occurred_at >= ? GROUP BY bucket ORDER BY bucket",
+            [principal.orgId, since],
+          );
     const byBucket = new Map(rows.map((row) => [Number(row.bucket), Number(row.value)]));
     const points = Array.from({ length: hours }, (_, index) => {
       const timestamp = now - (hours - 1 - index) * bucketSeconds;
@@ -233,79 +277,66 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   // ---------------- org members / quotas
   const orgRoutes = (base: string) => {
     app.get(`${base}/:orgId/members`, async (request) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
-      const items = ctx.sqlite
-        .query<{ id: string; user_id: string; role: string; status: string; email: string; display_name: string }, [string]>(
-          "SELECT m.id, m.user_id, m.role, m.status, u.email, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = ? ORDER BY m.created_at",
-        )
-        .all(orgId)
-        .map((row) => ({ ...row, member_id: row.id }));
+      const items = await currentMembers(orgId);
       return { items, members: items };
     });
     app.post(`${base}/:orgId/members`, async (request, reply) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
       requireRole(principal, ["owner", "admin"]);
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
       const body = parseInput(z.object({ email: z.string().email(), role: z.enum(["owner", "admin", "member", "viewer"]).default("member") }), request.body ?? {}, "body");
-      const now = Date.now();
-      const existing = ctx.sqlite.query<{ id: string }, [string]>("SELECT id FROM users WHERE email = ?").get(body.email);
-      const userId = existing?.id ?? randomId();
-      if (!existing) {
-        ctx.sqlite
-          .query("INSERT INTO users (id, email, display_name, locale, status, created_at) VALUES (?, ?, ?, 'zh-CN', 'active', ?)")
-          .run(userId, body.email, body.email.split("@")[0]!, now);
-      }
-      const membership = ctx.sqlite.query<{ id: string }, [string, string]>("SELECT id FROM memberships WHERE org_id = ? AND user_id = ?").get(orgId, userId);
-      if (membership) throw new ApiError({ code: "conflict", status: 409, message: "member already exists" });
-      const memberId = randomId();
-      ctx.sqlite
-        .query("INSERT INTO memberships (id, org_id, user_id, role, status, invited_by, invited_at, joined_at, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)")
-        .run(memberId, orgId, userId, body.role ?? "member", principal.userId, now, now, now);
-      return reply.code(201).send({ id: memberId, member_id: memberId, user_id: userId, email: body.email, role: body.role });
+      const created = await addMember(ctx, orgId, body.email, body.role ?? "member", principal.userId);
+      return reply.code(201).send(created);
     });
     app.patch(`${base}/:orgId/members/:memberId`, async (request) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
       requireRole(principal, ["owner", "admin"]);
       const { orgId, memberId } = request.params as { orgId: string; memberId: string };
       requireOrgAccess(principal, orgId);
       const body = parseInput(z.object({ role: z.enum(["owner", "admin", "member", "viewer"]) }), request.body ?? {}, "body");
-      const member = ctx.sqlite.query<{ user_id: string; role: string }, [string, string]>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?").get(memberId, orgId);
-      if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-      if (member.role === "owner" && body.role !== "owner") {
-        const owners = ctx.sqlite.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'").get(orgId);
-        if ((owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
-      }
-      ctx.sqlite.query("UPDATE memberships SET role = ? WHERE id = ?").run(body.role, memberId);
-      return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
+      const result = await ctx.dbPort.withTenant(orgId, async (tx) => {
+        const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, orgId]);
+        if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
+        if (member.role === "owner" && body.role !== "owner") {
+          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [orgId]);
+          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
+        }
+        await tx.run("UPDATE memberships SET role = ? WHERE id = ?", [body.role, memberId]);
+        return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
+      });
+      return result;
     });
     app.delete(`${base}/:orgId/members/:memberId`, async (request, reply) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
       requireRole(principal, ["owner", "admin"]);
       const { orgId, memberId } = request.params as { orgId: string; memberId: string };
       requireOrgAccess(principal, orgId);
-      const member = ctx.sqlite.query<{ user_id: string; role: string }, [string, string]>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?").get(memberId, orgId);
-      if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-      if (member.role === "owner" || memberId === principal.userId) {
-        const owners = ctx.sqlite.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'").get(orgId);
-        if ((owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
-      }
-      ctx.sqlite.query("DELETE FROM memberships WHERE id = ?").run(memberId);
+      await ctx.dbPort.withTenant(orgId, async (tx) => {
+        const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, orgId]);
+        if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
+        if (member.role === "owner" || member.user_id === principal.userId) {
+          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [orgId]);
+          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
+        }
+        await tx.run("DELETE FROM memberships WHERE id = ?", [memberId]);
+      });
       return reply.code(204).send();
     });
     app.get(`${base}/:orgId/quotas`, async (request) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
       return quotaOf(ctx, orgId);
     });
     app.put(`${base}/:orgId/quotas`, async (request) => {
-      const principal = requireSession(ctx, request);
+      const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
       requireRole(principal, ["owner"]);
       const { orgId } = request.params as { orgId: string };
@@ -320,93 +351,83 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
         request.body ?? {},
         "body",
       );
-      const next = { ...quotaOf(ctx, orgId), ...body };
-      saveQuota(ctx, orgId, next);
+      const next = { ...(await quotaOf(ctx, orgId)), ...body };
+      await saveQuota(ctx, orgId, next);
       return next;
     });
   };
   orgRoutes("/api/v1/orgs");
   orgRoutes("/api/v1/organizations");
 
-  const currentOrgId = (request: FastifyRequest): string => requireSession(ctx, request).orgId;
-
-  const currentMembers = (orgId: string) =>
-    ctx.sqlite
-      .query<{ id: string; user_id: string; role: string; status: string; email: string; display_name: string }, [string]>(
+  const currentMembers = async (orgId: string) =>
+    (
+      await ctx.dbPort.all<{ id: string; user_id: string; role: string; status: string; email: string; display_name: string }>(
         "SELECT m.id, m.user_id, m.role, m.status, u.email, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = ? ORDER BY m.created_at",
+        [orgId],
       )
-      .all(orgId)
-      .map((row) => ({ ...row, member_id: row.id }));
+    ).map((row) => ({ ...row, member_id: row.id }));
 
   app.get("/api/v1/organizations/current/members", async (request) => {
-    const principal = requireSession(ctx, request);
-    return { items: currentMembers(principal.orgId), members: currentMembers(principal.orgId) };
+    const principal = await requireSession(ctx, request);
+    const items = await currentMembers(principal.orgId);
+    return { items, members: items };
   });
 
   app.post("/api/v1/organizations/current/members", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const body = parseInput(z.object({ email: z.string().email(), role: z.enum(["owner", "admin", "member", "viewer"]).default("member") }), request.body ?? {}, "body");
-    const orgId = principal.orgId;
-    const now = Date.now();
-    const existing = ctx.sqlite.query<{ id: string }, [string]>("SELECT id FROM users WHERE email = ?").get(body.email);
-    const userId = existing?.id ?? randomId();
-    if (!existing) {
-      ctx.sqlite
-        .query("INSERT INTO users (id, email, display_name, locale, status, created_at) VALUES (?, ?, ?, 'zh-CN', 'active', ?)")
-        .run(userId, body.email, body.email.split("@")[0]!, now);
-    }
-    const membership = ctx.sqlite.query<{ id: string }, [string, string]>("SELECT id FROM memberships WHERE org_id = ? AND user_id = ?").get(orgId, userId);
-    if (membership) throw new ApiError({ code: "conflict", status: 409, message: "member already exists" });
-    const memberId = randomId();
-    ctx.sqlite
-      .query("INSERT INTO memberships (id, org_id, user_id, role, status, invited_by, invited_at, joined_at, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)")
-      .run(memberId, orgId, userId, body.role ?? "member", principal.userId, now, now, now);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "org.member.add", resourceType: "org_member", resourceId: memberId, outcome: "success", detail: { email: body.email, role: body.role } });
-    return reply.code(201).send({ id: memberId, member_id: memberId, user_id: userId, email: body.email, role: body.role });
+    const created = await addMember(ctx, principal.orgId, body.email, body.role ?? "member", principal.userId);
+    auditFromRequest(ctx, { request, principal, action: "org.member.add", resourceType: "org_member", resourceId: created.id, outcome: "success", detail: { email: body.email, role: body.role } });
+    return reply.code(201).send(created);
   });
 
   app.patch("/api/v1/organizations/current/members/:memberId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { memberId } = request.params as { memberId: string };
     const body = parseInput(z.object({ role: z.enum(["owner", "admin", "member", "viewer"]) }), request.body ?? {}, "body");
-    const member = ctx.sqlite.query<{ user_id: string; role: string }, [string, string]>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?").get(memberId, principal.orgId);
-    if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-    if (member.role === "owner" && body.role !== "owner") {
-      const owners = ctx.sqlite.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'").get(principal.orgId);
-      if ((owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
-    }
-    ctx.sqlite.query("UPDATE memberships SET role = ? WHERE id = ?").run(body.role, memberId);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "org.member.update", resourceType: "org_member", resourceId: memberId, outcome: "success", detail: { role: body.role } });
-    return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
+    const result = await ctx.dbPort.withTenant(principal.orgId, async (tx) => {
+      const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, principal.orgId]);
+      if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
+      if (member.role === "owner" && body.role !== "owner") {
+        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [principal.orgId]);
+        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
+      }
+      await tx.run("UPDATE memberships SET role = ? WHERE id = ?", [body.role, memberId]);
+      return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
+    });
+    auditFromRequest(ctx, { request, principal, action: "org.member.update", resourceType: "org_member", resourceId: memberId, outcome: "success", detail: { role: body.role } });
+    return result;
   });
 
   app.delete("/api/v1/organizations/current/members/:memberId", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { memberId } = request.params as { memberId: string };
-    const member = ctx.sqlite.query<{ user_id: string; role: string }, [string, string]>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?").get(memberId, principal.orgId);
-    if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-    if (member.role === "owner" || member.user_id === principal.userId) {
-      const owners = ctx.sqlite.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'").get(principal.orgId);
-      if ((owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
-    }
-    ctx.sqlite.query("DELETE FROM memberships WHERE id = ?").run(memberId);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "org.member.remove", resourceType: "org_member", resourceId: memberId, outcome: "success" });
+    await ctx.dbPort.withTenant(principal.orgId, async (tx) => {
+      const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, principal.orgId]);
+      if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
+      if (member.role === "owner" || member.user_id === principal.userId) {
+        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [principal.orgId]);
+        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
+      }
+      await tx.run("DELETE FROM memberships WHERE id = ?", [memberId]);
+    });
+    auditFromRequest(ctx, { request, principal, action: "org.member.remove", resourceType: "org_member", resourceId: memberId, outcome: "success" });
     return reply.code(204).send();
   });
 
   app.get("/api/v1/organizations/current/quotas", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     return quotaOf(ctx, principal.orgId);
   });
 
   app.put("/api/v1/organizations/current/quotas", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner"]);
     const body = parseInput(
@@ -419,38 +440,31 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
       request.body ?? {},
       "body",
     );
-    const next = { ...quotaOf(ctx, principal.orgId), ...body };
-    saveQuota(ctx, principal.orgId, next);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "org.quotas.update", resourceType: "org_quotas", resourceId: principal.orgId, outcome: "success", detail: next });
+    const next = { ...(await quotaOf(ctx, principal.orgId)), ...body };
+    await saveQuota(ctx, principal.orgId, next);
+    auditFromRequest(ctx, { request, principal, action: "org.quotas.update", resourceType: "org_quotas", resourceId: principal.orgId, outcome: "success", detail: next });
     return next;
   });
 
   app.get("/api/v1/organizations/current", async (request) => {
-    const principal = requireSession(ctx, request);
-    const org = ctx.sqlite.query<{ id: string; slug: string; name: string }, [string]>("SELECT id, slug, name FROM orgs WHERE id = ?").get(principal.orgId);
-    const quotas = quotaOf(ctx, principal.orgId);
-    const workspaceCount = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM workspaces WHERE org_id = ? AND deleted_at IS NULL")
-      .get(principal.orgId);
-    const memberCount = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'")
-      .get(principal.orgId);
-    const mcpCount = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COUNT(DISTINCT server_id) AS c FROM mcp_call_logs WHERE org_id = ?")
-      .get(principal.orgId);
-    const spend = ctx.sqlite
-      .query<{ c: number }, [string]>("SELECT COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS c FROM usage_records WHERE org_id = ?")
-      .get(principal.orgId);
+    const principal = await requireSession(ctx, request);
+    const org = await ctx.dbPort.get<{ id: string; slug: string; name: string }>("SELECT id, slug, name FROM orgs WHERE id = ?", [principal.orgId]);
+    const quotas = await quotaOf(ctx, principal.orgId);
+    const workspaceCount = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM workspaces WHERE org_id = ? AND deleted_at IS NULL", [principal.orgId]);
+    const memberCount = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND status = 'active'", [principal.orgId]);
+    const mcpCount = await ctx.dbPort.get<{ c: number | string }>("SELECT COUNT(DISTINCT server_id) AS c FROM mcp_call_logs WHERE org_id = ?", [principal.orgId]);
+    const spend = await ctx.dbPort.get<{ c: number | string }>("SELECT COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS c FROM usage_records WHERE org_id = ?", [principal.orgId]);
     return {
       organization: org ?? { id: principal.orgId, slug: principal.orgId, name: "Organization" },
       quotas,
       usage: {
-        workspaces: workspaceCount?.c ?? 0,
-        members: memberCount?.c ?? 0,
-        mcp_servers: mcpCount?.c ?? 0,
-        model_spend_usd: spend?.c ?? 0,
+        workspaces: Number(workspaceCount?.c ?? 0),
+        members: Number(memberCount?.c ?? 0),
+        mcp_servers: Number(mcpCount?.c ?? 0),
+        model_spend_usd: Number(spend?.c ?? 0),
       },
     };
   });
-}
 
+  void maskText;
+}

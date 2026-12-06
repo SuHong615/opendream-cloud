@@ -12,7 +12,24 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # PostgreSQL-backed RLS/FK/backfill/migration tests (skipped with a printed reason when unset).
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +53,10 @@ jobs:
 
       - name: Unit / contract tests
         run: bun run test
+
+      - name: Control-plane PostgreSQL RLS / backfill / app-under-RLS
+        working-directory: apps/control-plane
+        run: bun test test/pg-tenant-isolation.test.ts test/pg-app.test.ts test/postgres-schema.test.ts
 
       - name: Control-plane coverage
         working-directory: apps/control-plane

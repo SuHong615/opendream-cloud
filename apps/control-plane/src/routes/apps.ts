@@ -12,7 +12,7 @@ import { currentRequestId, requireCsrf, requireSession } from "./shared";
  * control-plane 只做会话/CSRF/审计入口，不做业务判权（避免双源）。
  */
 async function proxyApp(ctx: AppContext, request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) {
-  const principal = requireSession(ctx, request);
+  const principal = await requireSession(ctx, request);
   const write = !["GET", "HEAD"].includes(request.method);
   if (write) requireCsrf(request, principal);
   const url = new URL(request.url, "http://control-plane.local");

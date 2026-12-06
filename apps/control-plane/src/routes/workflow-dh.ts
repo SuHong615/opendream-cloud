@@ -31,7 +31,7 @@ async function proxyService(
   upstreamBase: string,
   service: "workflow" | "digital-human" | "agentcore" | "harness" | "agentloop" | "command-center",
 ): Promise<unknown> {
-  const principal = requireSession(ctx, request);
+  const principal = await requireSession(ctx, request);
   const write = !["GET", "HEAD"].includes(request.method);
   if (write) requireCsrf(request, principal);
   const url = new URL(request.url, "http://control-plane.local");
@@ -62,7 +62,7 @@ async function proxyService(
 
   if (write) {
     try {
-      auditFromRequest(ctx.sqlite, {
+      auditFromRequest(ctx, {
         request,
         principal,
         action: `${service}.proxy.${request.method.toLowerCase()}`,
@@ -130,11 +130,11 @@ export function registerWorkflowDigitalHumanRoutes(app: FastifyInstance, ctx: Ap
 
   // 上游健康探测（控制面聚合；不代理到业务路径，避免与 /dh/sessions 冲突）
   app.get("/api/v1/workflow-service/health", async (request) => {
-    requireSession(ctx, request);
+    await requireSession(ctx, request);
     return { ...(await probe(`${ctx.env.WORKFLOW_URL.replace(/\/+$/u, "")}/healthz`, "workflow")), audit_failures: auditFailures.workflow ?? 0 };
   });
   app.get("/api/v1/digital-human/health", async (request) => {
-    requireSession(ctx, request);
+    await requireSession(ctx, request);
     return { ...(await probe(`${ctx.env.DIGITAL_HUMAN_URL.replace(/\/+$/u, "")}/healthz`, "digital-human")), audit_failures: auditFailures["digital-human"] ?? 0 };
   });
 }

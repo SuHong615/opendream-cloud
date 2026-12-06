@@ -1,7 +1,21 @@
-# control-plane G4 KNOWN_GAPS / 契约例外
+# control-plane KNOWN_GAPS / 契约例外
 
 契约源：`docs/02-architecture/openapi.yaml`（冻结基线；2026-11-04 ADR-017 后 **1.1.0 / 97 paths**）。
-本文件列出 G4 MVP 的 **允许例外** 与 **未实现项**；动态 diff 由 `test/contract.test.ts` + 本表共同维护。
+本文件列出 MVP 的 **允许例外** 与 **未实现项**；动态 diff 由 `test/contract.test.ts` + 本表共同维护。
+
+## 0. P0-M1 偏差与例外（PostgreSQL + RLS）
+
+| # | 偏差/例外 | 原因/影响 | 后续 |
+| --- | --- | --- | --- |
+| M1-01 | UUID 统一用 `text`（非 PG `uuid` 类型） | 与应用 `crypto.randomUUID()` 字符串零转换；策略用 `NULLIF(current_setting(...), '')` 而非 `::uuid` | 若 M2 要 DB 级 UUID 校验，再做在线 `USING` 转换 |
+| M1-02 | `users` 未启用 RLS | 全局身份表（DATA-MODEL §3.1 无租户键）；登录按 email 定位用户发生在 org 上下文之前 | M2：`id = app.user_id OR platform_admin` 策略 + security definer 登录函数 |
+| M1-03 | `outbox_events` 未启用 RLS | 内部事件总线；跨租户 publisher 必须扫描 pending；API 仍强制 `org_id = ?` | M2：publisher 独立 platform 连接/角色 |
+| M1-04 | 布尔标志沿用 `integer 0/1` | 保持现有路由/序列化兼容（openapi 字段不变） | M2 统一 boolean + 视图 |
+| M1-05 | 启动时不再写全局 `OPENCODE_CONFIG_OUT` | PG 下无跨租户启动上下文；改为模型中心变更时按 org 写 | M2：按租户预热 |
+| M1-06 | `sessions` 表仅建模，未接 Cookie/吊销 | 当前会话仍是签名 Cookie + 内存吊销 Set | M2：Redis/DB 会话 |
+| M1-07 | 能力目录只有 repository CRUD，无 HTTP 端点 | openapi 1.1 未定义 capability 路径，M1 不新增契约面 | M2 由 arch 冻结 API 后再暴露 |
+| M1-08 | metrics 的跨租户 gauge 在 `opencode_app` 下为 0 | 运维指标需要 platform 连接；请求面仍按 RLS | M2：`DATABASE_METRICS_URL` / 专用 exporter |
+| M1-09 | `seedDev` 仅 SQLite 测试路径 | PG 环境由迁移里的系统 prompts/roles 与显式 API 配置提供；Mock provider seed 不再写入 PG | M2：PG seed job |
 
 ## 1. 契约例外（allowlist，非缺陷）
 
@@ -44,7 +58,7 @@
 | G-01 | 真实 OIDC（code+PKCE、JWKS、登出、group→role） | 仅 dev-login | G5：控制面唯一 RP（ADR-004） |
 | G-02 | 真实 LiteLLM `/key/*` + spend log | 虚拟 Key/用量为 mock（`litellm_keys` 落库、无对外调用） | G5：接 LiteLLM + 对账（ADR-013） |
 | G-03 | K8s Provisioner 运行（`K8sProvisioner` 仅编译） | 工作区为 Mock 状态机 | G5/kind：接 Operator，`ws-<orgId>` |
-| G-04 | PostgreSQL + RLS（当前 `bun:sqlite`，无 RLS/分区/多副本） | 租户隔离靠 repository `org_id` 过滤；单副本/≤200 工作区 | G5：PG 迁移 + RLS 全量越权测试（ADR-016 条件） |
+| G-04 | ~~PostgreSQL + RLS~~（P0-M1 已完成：PG 原生迁移、FORCE RLS、复合外键、双租户矩阵） | 生产请求只走 PG；SQLite 仅测试 | 剩余：分区/多副本/平台运维连接 |
 | G-05 | Redis（会话/幂等/限流） | 会话 HMAC 无服务端吊销列表（logout 用内存 Set，多副本失效）；幂等仅表 | G5 |
 | G-06 | ed25519 access-ticket | 当前 HMAC-HS256；claims 同构 | G5 换签名器 + JWKS（根路径） |
 | G-07 | Redis/SSE 实时事件 | 当前仅 `GET /workspaces/{id}/events` 历史，无 SSE | G5 |

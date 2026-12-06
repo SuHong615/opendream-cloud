@@ -10,7 +10,7 @@ import { currentRequestId, parseInput, requireSession } from "./shared";
 
 export function registerAuditRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/audit-logs", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     if (principal.role === "member" || principal.role === "viewer") {
       throw forbidden("audit.read.org required", { permission: "audit.read.org" });
     }

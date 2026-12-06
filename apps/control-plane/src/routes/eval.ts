@@ -19,7 +19,7 @@ function isBlockedPath(pathname: string): boolean {
 }
 
 async function proxyEval(ctx: AppContext, request: FastifyRequest, reply: ProxyReply): Promise<unknown> {
-  const principal = requireSession(ctx, request);
+  const principal = await requireSession(ctx, request);
   const write = !["GET", "HEAD"].includes(request.method);
   if (write) requireCsrf(request, principal);
   const url = new URL(request.url, "http://control-plane.local");
@@ -46,7 +46,7 @@ async function proxyEval(ctx: AppContext, request: FastifyRequest, reply: ProxyR
   }
   if (write) {
     try {
-      auditFromRequest(ctx.sqlite, {
+      auditFromRequest(ctx, {
         request,
         principal,
         action: `eval.proxy.${request.method.toLowerCase()}`,
