@@ -37,7 +37,7 @@ function serialize(row: OutboxRow) {
 
 export function registerOutboxRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/outbox/events", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireRole(principal, ["owner", "admin"]);
     const query = z.object({ status: z.enum(["pending", "publishing", "published", "failed"]).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(request.query ?? {});
     const rows = query.status
@@ -48,14 +48,14 @@ export function registerOutboxRoutes(app: FastifyInstance, ctx: AppContext): voi
   });
 
   app.post("/api/v1/outbox/events/:eventId/replay", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { eventId } = z.object({ eventId: z.string() }).parse(request.params);
     const row = await ctx.dbPort.get<OutboxRow>("SELECT * FROM outbox_events WHERE id = ? AND org_id = ?", [eventId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "event not found" });
     await ctx.dbPort.run("UPDATE outbox_events SET status = 'pending', attempts = 0, available_at = ?, last_error = NULL WHERE id = ?", [Date.now(), eventId]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "outbox.replay", resourceType: "outbox_event", resourceId: eventId, outcome: "success", detail: { topic: row.topic } });
+    auditFromRequest(ctx, { request, principal, action: "outbox.replay", resourceType: "outbox_event", resourceId: eventId, outcome: "success", detail: { topic: row.topic } });
     return { id: eventId, status: "pending" };
   });
 }

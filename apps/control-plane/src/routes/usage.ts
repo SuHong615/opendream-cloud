@@ -8,7 +8,7 @@ import { currentRequestId, parseInput, requireAnyPrincipal, requireScope } from 
 
 export function registerUsageRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/usage", async (request) => {
-    const principal = requireAnyPrincipal(ctx, request);
+    const principal = await requireAnyPrincipal(ctx, request);
     requireScope(principal, "usage:read");
     const query = parseInput(
       z.object({

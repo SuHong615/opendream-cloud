@@ -10,7 +10,7 @@ import { currentRequestId, requireCsrf, requireSession } from "./shared";
 type ProxyReply = { code: (status: number) => { send: (body?: unknown) => unknown } };
 
 async function proxyExperiment(ctx: AppContext, request: FastifyRequest, reply: ProxyReply): Promise<unknown> {
-  const principal = requireSession(ctx, request);
+  const principal = await requireSession(ctx, request);
   const write = !["GET", "HEAD"].includes(request.method);
   if (write) requireCsrf(request, principal);
   const url = new URL(request.url, "http://control-plane.local");
@@ -34,7 +34,7 @@ async function proxyExperiment(ctx: AppContext, request: FastifyRequest, reply: 
   }
   if (write) {
     try {
-      auditFromRequest(ctx.sqlite, {
+      auditFromRequest(ctx, {
         request,
         principal,
         action: `experiment.proxy.${request.method.toLowerCase()}`,

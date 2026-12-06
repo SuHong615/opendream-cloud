@@ -39,13 +39,13 @@ const envKey = /^[A-Z][A-Z0-9_]{1,63}$/u;
 
 export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/credentials", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const rows = await ctx.dbPort.all<CredentialRow>("SELECT * FROM credentials WHERE org_id = ? ORDER BY updated_at DESC", [principal.orgId]);
     return { items: rows.map(serialize), request_id: currentRequestId(request) };
   });
 
   app.post("/api/v1/credentials", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const body = parseInput(z.object({
@@ -64,14 +64,14 @@ export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext):
     } catch {
       throw badRequest("credential env_key already exists");
     }
-    auditFromRequest(ctx.sqlite, { request, principal, action: "credential.create", resourceType: "credential", resourceId: id, outcome: "success", detail: { env_key: body.env_key } });
-    enqueueOutbox(ctx, "credential.created", { credential_id: id, env_key: body.env_key }, principal.orgId);
+    auditFromRequest(ctx, { request, principal, action: "credential.create", resourceType: "credential", resourceId: id, outcome: "success", detail: { env_key: body.env_key } });
+    await enqueueOutbox(ctx, "credential.created", { credential_id: id, env_key: body.env_key }, principal.orgId);
     const row = await ctx.dbPort.get<CredentialRow>("SELECT * FROM credentials WHERE id = ?", [id]);
     return reply.code(201).send(serialize(row!));
   });
 
   app.put("/api/v1/credentials/:credentialId", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { credentialId } = z.object({ credentialId: z.string() }).parse(request.params);
@@ -82,19 +82,19 @@ export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext):
       "UPDATE credentials SET name = ?, cipher = ?, description = ?, updated_at = ? WHERE id = ?",
       [body.name ?? row.name, body.value ? encryptSecret(secretKeyFor(ctx.env), body.value) : row.cipher, body.description ?? row.description, Date.now(), credentialId],
     );
-    auditFromRequest(ctx.sqlite, { request, principal, action: "credential.update", resourceType: "credential", resourceId: credentialId, outcome: "success" });
-    enqueueOutbox(ctx, "credential.updated", { credential_id: credentialId, env_key: row.env_key }, principal.orgId);
+    auditFromRequest(ctx, { request, principal, action: "credential.update", resourceType: "credential", resourceId: credentialId, outcome: "success" });
+    await enqueueOutbox(ctx, "credential.updated", { credential_id: credentialId, env_key: row.env_key }, principal.orgId);
     return serialize((await ctx.dbPort.get<CredentialRow>("SELECT * FROM credentials WHERE id = ?", [credentialId]))!);
   });
 
   app.delete("/api/v1/credentials/:credentialId", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const { credentialId } = z.object({ credentialId: z.string() }).parse(request.params);
     await ctx.dbPort.run("DELETE FROM credentials WHERE id = ? AND org_id = ?", [credentialId, principal.orgId]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "credential.delete", resourceType: "credential", resourceId: credentialId, outcome: "success" });
-    enqueueOutbox(ctx, "credential.deleted", { credential_id: credentialId }, principal.orgId);
+    auditFromRequest(ctx, { request, principal, action: "credential.delete", resourceType: "credential", resourceId: credentialId, outcome: "success" });
+    await enqueueOutbox(ctx, "credential.deleted", { credential_id: credentialId }, principal.orgId);
     return reply.code(204).send();
   });
 }

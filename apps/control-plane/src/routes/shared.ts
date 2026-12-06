@@ -22,12 +22,14 @@ export function parseInput<T>(schema: z.ZodType<T>, value: unknown, where = "bod
   return result.data;
 }
 
-export function requireSession(ctx: AppContext, request: FastifyRequest): Principal {
-  return requireSessionPrincipal(ctx.env, ctx.sqlite, request);
+/** Session authentication re-reads membership/user so role changes take effect immediately. */
+export async function requireSession(ctx: AppContext, request: FastifyRequest): Promise<Principal> {
+  return requireSessionPrincipal(ctx.env, ctx.dbPort, request);
 }
 
-export function requireAnyPrincipal(ctx: AppContext, request: FastifyRequest): Principal {
-  return requirePrincipal(ctx.env, ctx.sqlite, request);
+/** Session or `Authorization: Bearer ock_...`; API-key lookups need the async DB port. */
+export async function requireAnyPrincipal(ctx: AppContext, request: FastifyRequest): Promise<Principal> {
+  return requirePrincipal(ctx.env, ctx.dbPort, request);
 }
 
 export function requireRole(principal: Principal, roles: OrgRole[]): void {
@@ -60,7 +62,7 @@ export function requireCsrf(request: FastifyRequest, principal: Principal): void
 export function startSession(
   ctx: AppContext,
   reply: FastifyReply,
-  input: { userId: string; orgId: string },
+  input: { userId: string; orgId: string; role?: OrgRole },
 ): { sid: string; csrfToken: string; expiresAt: number } {
   const sid = randomId();
   const csrfToken = randomId();
@@ -70,6 +72,7 @@ export function startSession(
     org: input.orgId,
     sid,
     exp: expiresAt,
+    role: input.role ?? "viewer",
   });
   setCookie(reply, SESSION_COOKIE, token, {
     httpOnly: true,

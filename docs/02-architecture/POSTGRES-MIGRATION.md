@@ -1,6 +1,22 @@
 # SQLite → PostgreSQL 迁移方案（P1）
 
-> 当前状态：本地 compose 使用 **SQLite**（`bun:sqlite` + Drizzle），适合单机 POC。
+> **P0-M1 状态（已落地）**：control-plane 生产强制 PostgreSQL；PG 原生迁移在
+> `apps/control-plane/db/pg/0001..0011`（`0001-0009` 为原 9 个 SQLite 迁移的等价翻译，
+> `0010` 新增 Team/能力目录/Session/Approval + `team_id` + 复合外键，`0011` 建
+> `opencode_app`/`opencode_platform` 角色与 FORCE RLS）。请求面走 `ctx.dbPort` +
+> `withTenant`/请求级 `SET LOCAL`；SQLite 仅保留给测试。命令：
+>
+> ```bash
+> DATABASE_URL=postgresql://opencode_platform:...@host/db bun run --cwd apps/control-plane db:migrate:postgres
+> DATABASE_URL=postgresql://opencode_platform:...@host/db bun run --cwd apps/control-plane db:backfill:teams
+> TEST_POSTGRES_URL=postgresql://postgres:...@host/postgres bun test   # apps/control-plane
+> ```
+>
+> 无 `TEST_POSTGRES_URL` 时 PG 用例显式 skip 并打印原因，不会静默通过。CI 使用
+> `postgres:16` service。剩余 M2 事项见 `apps/control-plane/KNOWN_GAPS.md §0`。
+>
+> ~~当前状态：本地 compose 使用 **SQLite**（`bun:sqlite` + Drizzle），适合单机 POC。~~
+> P0-M1 已将本地 compose 与生产路径切到 **PostgreSQL**；SQLite 只用于测试适配器。
 > 目标：企业私有化 HA 使用 **PostgreSQL**（CloudNativePG/Patroni），支持多副本控制面。
 
 ## 1. 为什么不能直接换连接串
@@ -67,7 +83,9 @@ DATABASE_SSL=require
 - 备份：pgBackRest / CloudNativePG 定时备份 + WAL 归档；
 - 恢复演练：季度，目标 RPO ≤ 15min、RTO ≤ 1h。
 
-## 6. 当前不做
+## 6. 当前不做（P0-M1 之后）
 
-- 不在本轮直接把全部路由改成 async（风险高、缺测试）；
-- 不承诺当前 compose 可多副本（SQLite 文件锁）。
+- M2：分区大表（audit/usage/workspace_events）、多副本平台运维连接、`users` 身份级 RLS。
+- M2：能力目录/Team 的 HTTP API 与卫星中心挂接（M1 只建表 + repository CRUD）。
+- 不承诺当前 compose 可无限制多副本（连接池/迁移锁已就绪，但 operational metrics 仍单点）。
+- 双写/影子读：无生产数据，按 v1.1 决策直接硬切，不做双写。

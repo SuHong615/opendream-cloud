@@ -6,9 +6,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 
-const migrationsDir = fileURLToPath(new URL("../../db/migrations", import.meta.url));
+/** PG-native migrations (P0-M1). SQLite migrations live in ../../db/migrations and are test-only. */
+const migrationsDir = fileURLToPath(new URL("../../db/pg", import.meta.url));
 
-/** SQLite→PostgreSQL 的最小 DDL 转换；覆盖当前迁移集。 */
+/**
+ * Legacy helper kept for the SQLite→PG translation regression test.
+ * New PG DDL is written natively in db/pg and is not passed through this converter.
+ */
 export function toPostgresSql(sql: string): string {
   return sql
     .replace(/^\s*PRAGMA[^;]+;\s*$/gim, "")
@@ -17,17 +21,33 @@ export function toPostgresSql(sql: string): string {
     .replace(/\bINTEGER\b/gi, "BIGINT");
 }
 
-export async function migratePostgres(connectionString: string, dir = migrationsDir): Promise<string[]> {
+export interface MigrateOptions {
+  dir?: string;
+  /** Only verify DDL idempotency: execute every file once more without touching schema_migrations. */
+  applyRawTwice?: boolean;
+}
+
+export async function migratePostgres(connectionString: string, dirOrOptions: string | MigrateOptions = migrationsDir): Promise<string[]> {
+  const options: MigrateOptions = typeof dirOrOptions === "string" ? { dir: dirOrOptions } : dirOrOptions;
+  const dir = options.dir ?? migrationsDir;
   const client = new Client({ connectionString });
   await client.connect();
   try {
-    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)");
+    // Advisory lock keeps concurrent control-plane replicas from racing the migration set.
+    await client.query("SELECT pg_advisory_lock(727001)");
+    await client.query("CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY, applied_at bigint NOT NULL)");
+    if (options.applyRawTwice) {
+      for (const file of readdirSync(dir).filter((name) => name.endsWith(".sql")).sort()) {
+        await client.query(readFileSync(join(dir, file), "utf8"));
+      }
+      return [];
+    }
     const applied = new Set((await client.query<{ version: string }>("SELECT version FROM schema_migrations")).rows.map((row) => row.version));
     const files = readdirSync(dir).filter((name) => name.endsWith(".sql")).sort();
     const ran: string[] = [];
     for (const file of files) {
       if (applied.has(file)) continue;
-      const sql = toPostgresSql(readFileSync(join(dir, file), "utf8"));
+      const sql = readFileSync(join(dir, file), "utf8");
       await client.query("BEGIN");
       try {
         await client.query(sql);
@@ -41,6 +61,7 @@ export async function migratePostgres(connectionString: string, dir = migrations
     }
     return ran;
   } finally {
+    await client.query("SELECT pg_advisory_unlock(727001)").catch(() => undefined);
     await client.end();
   }
 }

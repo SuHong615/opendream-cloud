@@ -6,9 +6,10 @@ import { ZodError } from "zod";
 import type { AppContext } from "./context";
 import type { Env } from "./env";
 import { loadEnv } from "./env";
-import { openDatabase } from "./db/client";
-import { SqlitePort } from "./db/port";
+import { openDatabase, type DatabaseHandle } from "./db/client";
+import { isPostgresUrl, PostgresPort, SqlitePort, enterTenantScope, type DatabasePort } from "./db/port";
 import { migrate } from "./db/migrate";
+import { migratePostgres } from "./db/postgres-migrate";
 import { seedDev } from "./db/seed";
 import { MockProvisioner } from "./provisioner/mock";
 import type { Provisioner } from "./provisioner/types";
@@ -37,7 +38,9 @@ import { registerHealthRoutes } from "./routes/health";
 import { ApiError } from "./lib/errors";
 import { HEADER_REQUEST_ID } from "./lib/constants";
 import { flushCookies } from "./lib/http";
+import { sha256Hex } from "./lib/crypto";
 import { writeOpencodeConfig } from "./services/opencode-config";
+import { apiKeyPrefix, parseSession } from "./services/auth";
 
 export interface BuildOptions {
   env?: Env;
@@ -163,13 +166,36 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "GET", path: "/readyz" },
 ];
 
-export function buildApp(options: BuildOptions = {}): { app: FastifyInstance; ctx: AppContext } {
+/**
+ * P0-M1 startup contract:
+ *   - NODE_ENV=test may use the SQLite adapter (in-memory/temp file) for unit tests.
+ *   - Every other mode requires a PostgreSQL DATABASE_URL; the SQLite adapter is never
+ *     created outside tests. Migrations use DATABASE_MIGRATION_URL (opencode_platform,
+ *     BYPASSRLS) when provided, otherwise DATABASE_URL.
+ */
+export async function buildApp(options: BuildOptions = {}): Promise<{ app: FastifyInstance; ctx: AppContext }> {
   const env = options.env ?? loadEnv();
-  const database = openDatabase(options.databasePath ?? env.DATABASE_PATH);
-  migrate(database.sqlite);
-  const dbPort = new SqlitePort(options.databasePath ?? env.DATABASE_PATH);
-  if (options.seed ?? env.SEED_DEV)
-    seedDev(database.sqlite, env.APIKEY_PEPPER, env.MODEL_SECRET_KEY ?? env.SESSION_SECRET, env.SEED_LEGACY_LITELLM);
+  const usePostgres = isPostgresUrl(env.DATABASE_URL);
+  if (!usePostgres && env.NODE_ENV !== "test") {
+    throw new Error("DATABASE_URL must be a postgres:// or postgresql:// URL (SQLite is test-only)");
+  }
+
+  let database: DatabaseHandle;
+  let dbPort: DatabasePort;
+  if (usePostgres) {
+    const migrationUrl = env.DATABASE_MIGRATION_URL ?? env.DATABASE_URL!;
+    await migratePostgres(migrationUrl);
+    dbPort = new PostgresPort(env.DATABASE_URL!);
+    database = disabledDatabaseHandle();
+  } else {
+    const path = options.databasePath ?? env.DATABASE_PATH;
+    database = openDatabase(path);
+    migrate(database.sqlite);
+    dbPort = new SqlitePort(path);
+    if (options.seed ?? env.SEED_DEV) {
+      seedDev(database.sqlite, env.APIKEY_PEPPER, env.MODEL_SECRET_KEY ?? env.SESSION_SECRET, env.SEED_LEGACY_LITELLM);
+    }
+  }
 
   const ctx = {
     env,
@@ -177,6 +203,7 @@ export function buildApp(options: BuildOptions = {}): { app: FastifyInstance; ct
     sqlite: database.sqlite,
     db: database.db,
     dbPort,
+    postgres: usePostgres,
     version: "0.1.0-g4",
     provisioner: undefined as unknown as Provisioner,
   } satisfies AppContext;
@@ -188,11 +215,14 @@ export function buildApp(options: BuildOptions = {}): { app: FastifyInstance; ct
     env.MOCK_PROVISION_MS,
   );
 
-  // 启动即写一次 opencode 配置（compose 共享卷场景，workspace 首启即可用；失败只记日志）
-  const firstOrg = database.sqlite
-    .query<{ id: string }, []>("SELECT id FROM orgs WHERE status = 'active' ORDER BY created_at LIMIT 1")
-    .get();
-  writeOpencodeConfig(ctx, firstOrg?.id ?? "00000000-0000-0000-0000-000000000000");
+  // 启动即写一次 opencode 配置（compose 共享卷场景，workspace 首启即可用；失败只记日志）。
+  // PostgreSQL 模式下没有跨租户启动上下文，配置在模型中心变更时按 org 写入，避免越权读取。
+  if (!usePostgres) {
+    const firstOrg = database.sqlite
+      .query<{ id: string }, []>("SELECT id FROM orgs WHERE status = 'active' ORDER BY created_at LIMIT 1")
+      .get();
+    await writeOpencodeConfig(ctx, firstOrg?.id ?? "00000000-0000-0000-0000-000000000000");
+  }
 
   const app = Fastify({
     logger: options.quiet === true ? false : { level: process.env.LOG_LEVEL ?? "info" },
@@ -200,6 +230,28 @@ export function buildApp(options: BuildOptions = {}): { app: FastifyInstance; ct
     requestIdHeader: HEADER_REQUEST_ID,
     disableRequestLogging: true,
   });
+
+  if (usePostgres) {
+    // Every request enters the tenant scope before any handler runs. Session cookies carry
+    // the org/user; API keys and desktop tokens only get their narrow bootstrap GUC first
+    // and are widened after successful authentication.
+    app.addHook("onRequest", async (request) => {
+      const payload = parseSession(env, request.headers.cookie);
+      if (payload) {
+        enterTenantScope({ orgId: payload.org, userId: payload.sub });
+        return;
+      }
+      const authorization = request.headers.authorization;
+      if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return;
+      const token = authorization.slice("Bearer ".length).trim();
+      const prefix = apiKeyPrefix(token);
+      if (prefix) {
+        enterTenantScope({ apiKeyPrefix: prefix });
+        return;
+      }
+      if (token.startsWith("odc_")) enterTenantScope({ deviceTokenHash: sha256Hex(token) });
+    });
+  }
 
   app.addHook("onRequest", async (request, reply) => {
     const id = typeof request.headers[HEADER_REQUEST_ID] === "string" ? request.headers[HEADER_REQUEST_ID] : crypto.randomUUID();
@@ -283,14 +335,14 @@ export function buildApp(options: BuildOptions = {}): { app: FastifyInstance; ct
   registerAppRoutes(app, ctx);
   registerWorkflowDigitalHumanRoutes(app, ctx);
   registerM5Routes(app, ctx);
-registerAgentWorkforceRoutes(app, ctx);
-registerExperimentRoutes(app, ctx);
-registerSkillRoutes(app, ctx);
-registerPromptRoutes(app, ctx);
-registerBacklogRoutes(app, ctx);
-registerDesktopRoutes(app, ctx);
-registerCredentialRoutes(app, ctx);
-registerOutboxRoutes(app, ctx);
+  registerAgentWorkforceRoutes(app, ctx);
+  registerExperimentRoutes(app, ctx);
+  registerSkillRoutes(app, ctx);
+  registerPromptRoutes(app, ctx);
+  registerBacklogRoutes(app, ctx);
+  registerDesktopRoutes(app, ctx);
+  registerCredentialRoutes(app, ctx);
+  registerOutboxRoutes(app, ctx);
   registerEvalRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
   registerAuditRoutes(app, ctx);
@@ -301,8 +353,21 @@ registerOutboxRoutes(app, ctx);
   app.addHook("onClose", async () => {
     await stopOutboxPublisher();
     await dbPort.close();
-    database.sqlite.close();
+    if (!usePostgres) database.sqlite.close();
   });
 
   return { app, ctx };
+}
+
+/**
+ * In PostgreSQL mode there is deliberately no SQLite handle. Tests still use the SQLite
+ * adapter, but production code that accidentally reaches `ctx.sqlite` must fail loudly
+ * instead of silently writing to an empty local database.
+ */
+function disabledDatabaseHandle(): DatabaseHandle {
+  const fail = (): never => {
+    throw new Error("ctx.sqlite is disabled in PostgreSQL mode; use ctx.dbPort");
+  };
+  const sqlite = new Proxy({} as Record<string, unknown>, { get: fail }) as unknown as DatabaseHandle["sqlite"];
+  return { sqlite, db: {} as DatabaseHandle["db"], path: ":postgres:" };
 }

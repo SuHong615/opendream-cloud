@@ -1,7 +1,11 @@
-# control-plane（G4 MVP）
+# control-plane（G4 MVP → P0-M1 PostgreSQL）
 
-OpenDream Cloud 控制面 MVP：Bun + Fastify 5 + Zod + Drizzle + `bun:sqlite`。
+OpenDream Cloud 控制面：Bun + Fastify 5 + Zod + **PostgreSQL 16 + FORCE RLS**。
 契约源：`docs/02-architecture/openapi.yaml`（v1.1.0，97 paths）；设计：`docs/02-architecture/services/BACKEND.md`。
+
+> **P0-M1 起生产只支持 PostgreSQL。** SQLite 适配器仅保留给测试（`NODE_ENV=test`，内存/临时文件）；
+> 非 test 模式缺少 `DATABASE_URL=postgres://...` 时 `buildApp` 直接报错，不会回退 SQLite。
+> 已迁移的业务路由全部走 `ctx.dbPort`；`ctx.sqlite` 在生产模式下是"调用即抛错"的占位对象。
 
 ## 启动
 
@@ -9,27 +13,36 @@ OpenDream Cloud 控制面 MVP：Bun + Fastify 5 + Zod + Drizzle + `bun:sqlite`�
 # 在仓库根
 bun install
 
-# 方式 A：直接启动（默认 :4000，DB 在 apps/control-plane/.data/control-plane.sqlite）
+# 1) 准备 PostgreSQL 16 与两个角色（迁移用平台角色，应用用无 BYPASSRLS 角色）
+#    opencode_platform: LOGIN BYPASSRLS（仅迁移/回填）
+#    opencode_app:      LOGIN NOBYPASSRLS（请求服务）
+
+# 2) 迁移（使用平台角色；幂等，可重跑）
+DATABASE_URL=postgresql://opencode_platform:...@localhost:5432/opendream \
+  bun run --cwd apps/control-plane db:migrate:postgres
+
+# 3) 回填默认 Team（幂等）
+DATABASE_URL=postgresql://opencode_platform:...@localhost:5432/opendream \
+  bun run --cwd apps/control-plane db:backfill:teams
+
+# 4) 启动（应用角色）
 cd apps/control-plane
-bun run start
-
-# 方式 B：开发热重载
-bun run dev
-
-# 方式 C：根 dev（同时起 console，若 apps/console 存在）
-bun run dev
+DATABASE_URL=postgresql://opencode_app:...@localhost:5432/opendream bun run start
 ```
 
-环境变量（也可用根 `.env.example` 的别名）：
+环境变量（也可用根 `.env.example`）：
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `PORT` / `CONTROL_PLANE_PORT` | `4000` | HTTP 端口 |
-| `DATABASE_PATH` / `DATABASE_URL=file:...` | `.data/control-plane.sqlite` | SQLite 文件 |
+| `DATABASE_URL` | 无 | **必需**，`postgres://` / `postgresql://`；非 test 模式强制 |
+| `DATABASE_MIGRATION_URL` | 回退 `DATABASE_URL` | `opencode_platform`（BYPASSRLS）连接；生产建议独立凭证 |
+| `DATABASE_POOL_MAX` | `10` | 连接池上限 |
+| `DATABASE_PATH` | `.data/control-plane.sqlite` | **仅测试** SQLite 回退使用 |
 | `SESSION_SECRET` / `SESSION_HMAC_SECRET`（G5 统一） | dev 值 | 会话 Cookie HMAC |
 | `APIKEY_PEPPER` | dev 值 | `ock_` Key HMAC pepper |
 | `TICKET_SECRET` | dev 值 | access-ticket HMAC（生产换 ed25519） |
-| `ALLOW_DEV_LOGIN` | `1` | 生产必须 `0`（`NODE_ENV=production` 时强制校验） |
+| `ALLOW_DEV_LOGIN` | `0` | 生产必须 `0`；本地/测试显式 `1` |
 | `DESTROY_COOLDOWN_MIN` | `5` | 冷却期分钟（5–1440） |
 | `MOCK_PROVISION_MS` | `120` | Mock Provisioner 状态推进步长 |
 | `MODEL_SECRET_KEY` | 由 `SESSION_SECRET` 派生 | 供应商 API Key AES-256-GCM 加密密钥 |
@@ -37,18 +50,35 @@ bun run dev
 | `OPENCODE_CONFIG_OUT` | Win `.data/opencode.json` / Linux `/shared/opencode.json` | 生成的 opencode 配置目标（compose 挂载到 workspace） |
 | `MCP_HUB_URL` | `http://127.0.0.1:4104` | v3 MCP 数据面（registry/lifecycle 转发）；**4104 为唯一端口，历史端口值已作废，出现即测试失败** |
 | `MCP_INTERNAL_TOKEN` | 无 | hub → control-plane `call-logs:batch` 共享 token |
-| `SEED_DEV` | `1` | 幂等 seed 企业 Mock provider（`mock-model:9100`）+ 旧 LiteLLM + dev 策略 |
+| `SEED_DEV` | `1` | 仅 SQLite 测试模式：幂等 seed 企业 Mock provider + 旧 LiteLLM + dev 策略 |
 
-> ⚠️ 生产环境必须提供真实 secret；dev 默认值仅用于本机。
+> ⚠️ 生产环境必须提供真实 secret；dev 默认值仅用于本机。`opencode_app` 绝不能有 `BYPASSRLS`。
+
+## 多租户 / RLS
+
+- 租户键是 `orgs.id`，全部租户表保留 `org_id`（不做 `tenant_id` 改名）。
+- 迁移文件：`db/pg/0001..0011`（`0001-0009` 为原 SQLite 迁移的 PG 等价翻译，`0010` 新增 Team/能力目录/Session/Approval 与 `team_id`，`0011` 建角色与 RLS）。
+- 每张租户业务表 `ENABLE` + `FORCE ROW LEVEL SECURITY`；策略统一为
+  `org_id = NULLIF(current_setting('app.org_id', true), '')`。平台级共享行（`org_id IS NULL`）只读。
+- 请求作用域：Fastify `onRequest` 把 session/API-key/设备 token 身份放进 AsyncLocalStorage；`PostgresPort` 对每条查询
+  `BEGIN → set_config('app.org_id'/'app.user_id', LOCAL) → query → COMMIT → RESET ALL`。
+  需要多语句原子性的服务用 `dbPort.withTenant(orgId, fn)`。
+- Team 不是安全边界：隔离靠应用 ACL + 复合外键 `(team_id, org_id) → teams(id, org_id)`。
+- 例外（见 `KNOWN_GAPS.md`）：`users` 全局身份表、`outbox_events` 内部事件总线暂不开 RLS。
 
 ## 验证
 
 ```bash
-bun test                 # 54 条（AUTH/KEY/MODEL/WS/TICKET/AUDIT/USAGE/CONTRACT/MODEL-CENTER）
+bun test                 # 无 PG 时：SQLite 用例全绿，PG 用例显式 skip 并打印原因
+# 有 PG 时额外跑 RLS / 复合外键 / 回填幂等 / 迁移幂等 / 真实应用 under RLS：
+TEST_POSTGRES_URL=postgresql://postgres:...@localhost:5432/postgres bun test
 bun run typecheck        # tsc --noEmit
 curl -s localhost:4000/healthz
 curl -s localhost:4000/readyz
 ```
+
+PG 用例覆盖：无 `app.org_id` 时 `opencode_app` SELECT 返回 0 行、设 A 后查不到 B、跨租户 team_id 被复合外键拒绝、
+同一迁移执行两次不报错、回填脚本可重跑、以及以 `opencode_app` 角色启动完整 control-plane 的双租户矩阵。
 
 ## MVP 端点（与 openapi 对齐）
 
@@ -72,4 +102,4 @@ curl -s localhost:4000/readyz
 
 ## 已知缺口
 
-见 [KNOWN_GAPS.md](KNOWN_GAPS.md)。G4 不实现真实 OIDC/LiteLLM/K8s/Redis/RLS。
+见 [KNOWN_GAPS.md](KNOWN_GAPS.md)。P0-M1 已落地 PostgreSQL + FORCE RLS + Team/能力目录建模；真实 OIDC/LiteLLM/K8s/Redis 仍在后续里程碑。

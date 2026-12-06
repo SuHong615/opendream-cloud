@@ -3,7 +3,6 @@
 // Author: suhong
 import type { Env } from "../env";
 import type { Principal } from "../types";
-import type { Sqlite } from "../db/client";
 import type { DatabasePort } from "../db/port";
 import type { WorkspaceState } from "../lib/constants";
 import { ApiError, conflict, notFound } from "../lib/errors";
@@ -161,24 +160,18 @@ function stageOf(
   }
 }
 
-export function createMockVirtualKey(sqlite: Sqlite, workspaceId: string, orgId: string, principal: Principal): void {
-  const resolved = resolvePolicy(sqlite, principal);
+export async function createMockVirtualKey(db: DatabasePort, workspaceId: string, orgId: string, principal: Principal): Promise<void> {
+  const resolved = await resolvePolicy(db, principal);
   const alias = `oc-ws-${workspaceId.slice(0, 8)}`;
   const mockKey = `sk-dev-${randomId().replace(/-/g, "").slice(0, 24)}`;
-  sqlite
-    .query(
-      `INSERT INTO litellm_keys (id, org_id, workspace_id, key_fingerprint, key_alias, budget_usd, rpm_limit, tpm_limit, models, status, created_at)
-       VALUES (?, ?, ?, ?, ?, '20', 60, 200000, ?, 'active', ?)`,
-    )
-    .run(
-      randomId(),
-      orgId,
-      workspaceId,
-      sha256Hex(mockKey).slice(0, 16),
-      alias,
-      JSON.stringify(listEnabledModels(sqlite, orgId).filter((m) => resolved.allowedModelIds.has(m.id)).map((m) => m.litellm_alias)),
-      Date.now(),
-    );
+  const aliases = (await listEnabledModels(db, orgId))
+    .filter((m) => resolved.allowedModelIds.has(m.id))
+    .map((m) => m.litellm_alias);
+  await db.run(
+    `INSERT INTO litellm_keys (id, org_id, workspace_id, key_fingerprint, key_alias, budget_usd, rpm_limit, tpm_limit, models, status, created_at)
+     VALUES (?, ?, ?, ?, ?, 20, 60, 200000, ?, 'active', ?)`,
+    [randomId(), orgId, workspaceId, sha256Hex(mockKey).slice(0, 16), alias, JSON.stringify(aliases), Date.now()],
+  );
 }
 
 export interface CreateWorkspaceInput {
@@ -211,8 +204,7 @@ export async function workspaceEvents(db: DatabasePort, workspaceId: string, lim
     actor_id: string | null;
     metadata: string | null;
     created_at: number;
-  }>("SELECT * FROM workspace_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT ?", [workspaceId, limit]);
-  return events.map((event) => ({
+  }>("SELECT * FROM workspace_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT ?", [workspaceId, limit]);  return events.map((event) => ({
     id: event.id,
     workspace_id: event.workspace_id,
     seq: event.seq,

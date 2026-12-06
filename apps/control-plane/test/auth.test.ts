@@ -49,7 +49,7 @@ describe("AUTH", () => {
   });
 
   test("AUTH-04 生产环境禁用 dev-login", async () => {
-    const prod = await setupHarness({ NODE_ENV: "development", ALLOW_DEV_LOGIN: "0" });
+    const prod = await setupHarness({ NODE_ENV: "test", ALLOW_DEV_LOGIN: "0" });
     try {
       const response = await prod.app.inject({
         method: "POST",

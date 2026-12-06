@@ -69,10 +69,11 @@ export function iso(ms: number | null | undefined): string | null {
   return typeof ms === "number" ? new Date(ms).toISOString() : null;
 }
 
-export function parseJson<T>(text: string | null | undefined, fallback: T): T {
-  if (!text) return fallback;
+export function parseJson<T>(value: unknown, fallback: T): T {
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value !== "string") return value as T;
   try {
-    return JSON.parse(text) as T;
+    return JSON.parse(value) as T;
   } catch {
     return fallback;
   }

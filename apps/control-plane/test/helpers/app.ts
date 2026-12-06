@@ -33,7 +33,7 @@ export async function setupHarness(overrides: Partial<NodeJS.ProcessEnv> = {}): 
     OPENCODE_CONFIG_OUT: join(dir, "opencode.json"),
     ...overrides,
   });
-  const { app, ctx } = buildApp({ env, quiet: process.env.OC_TEST_DEBUG !== "1" });
+  const { app, ctx } = await buildApp({ env, quiet: process.env.OC_TEST_DEBUG !== "1" });
   await app.ready();
   return {
     app,

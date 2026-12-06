@@ -19,6 +19,8 @@ export interface SessionPayload {
   org: string;
   sid: string;
   exp: number;
+  /** Role snapshot at session issue time; write paths that need freshness re-read memberships. */
+  role?: OrgRole;
 }
 
 export interface RequestMeta {

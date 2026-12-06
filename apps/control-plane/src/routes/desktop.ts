@@ -41,9 +41,14 @@ function bearer(request: FastifyRequest): string {
 
 async function requireDevice(ctx: AppContext, request: FastifyRequest): Promise<DeviceRow> {
   const token = bearer(request);
-  const device = await ctx.dbPort.get<DeviceRow>("SELECT * FROM desktop_devices WHERE token_hash = ? AND revoked_at IS NULL", [sha256Hex(token)]);
+  const tokenHash = sha256Hex(token);
+  const device = await ctx.dbPort.runWithScope({ deviceTokenHash: tokenHash }, () =>
+    ctx.dbPort.get<DeviceRow>("SELECT * FROM desktop_devices WHERE token_hash = ? AND revoked_at IS NULL", [tokenHash]),
+  );
   if (!device) throw new ApiError({ code: "unauthorized", status: 401, message: "invalid or revoked device token" });
-  await ctx.dbPort.run("UPDATE desktop_devices SET last_seen_at = ? WHERE id = ?", [Date.now(), device.id]);
+  await ctx.dbPort.withTenant(device.org_id, (tx) => tx.run("UPDATE desktop_devices SET last_seen_at = ? WHERE id = ?", [Date.now(), device.id]), {
+    userId: device.user_id,
+  });
   return device;
 }
 
@@ -73,7 +78,8 @@ async function remoteMcp(ctx: AppContext, request: FastifyRequest, orgId: string
     const response = await fetch(`${ctx.env.MCP_HUB_URL.replace(/\/+$/u, "")}/api/v1/mcp-servers`, {
       headers: {
         "x-oc-org-id": orgId,
-        "x-oc-org-slug": ctx.sqlite.query<{ slug: string }, [string]>("SELECT slug FROM orgs WHERE id = ?").get(orgId)?.slug ?? orgId,
+        "x-oc-org-slug":
+          (await ctx.dbPort.get<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", [orgId]))?.slug ?? orgId,
         "x-oc-user-id": userId,
         "x-oc-roles": role,
         "x-request-id": currentRequestId(request),
@@ -101,7 +107,7 @@ async function remoteMcp(ctx: AppContext, request: FastifyRequest, orgId: string
 
 export function registerDesktopRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post("/api/v1/desktop/pairings", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const body = parseInput(z.object({ name: z.string().min(1).max(80).optional() }), request.body ?? {});
     let code = "";
@@ -112,24 +118,29 @@ export function registerDesktopRoutes(app: FastifyInstance, ctx: AppContext): vo
     }
     const expiresAt = Date.now() + 10 * 60_000;
     await ctx.dbPort.run("INSERT INTO desktop_pairings (id, org_id, user_id, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)", [randomId(), principal.orgId, principal.userId, sha256Hex(code), expiresAt, Date.now()]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "desktop.pairing.create", resourceType: "desktop_pairing", resourceId: code.slice(0, 5), outcome: "success" });
+    auditFromRequest(ctx, { request, principal, action: "desktop.pairing.create", resourceType: "desktop_pairing", resourceId: code.slice(0, 5), outcome: "success" });
     return reply.code(201).send({ code, name: body.name ?? null, expires_at: new Date(expiresAt).toISOString(), cloud_url: ctx.env.CONSOLE_BASE_URL, api_url: ctx.env.PUBLIC_API_URL });
   });
 
   app.post("/api/v1/desktop/pairings/claim", async (request, reply) => {
     const body = parseInput(z.object({ code: z.string().min(6).max(32), name: z.string().min(1).max(80), platform: z.string().max(40).default("") }), request.body ?? {});
-    const pairing = await ctx.dbPort.get<{ id: string; org_id: string; user_id: string; expires_at: number; used_at: number | null }>(
-      "SELECT id, org_id, user_id, expires_at, used_at FROM desktop_pairings WHERE code_hash = ?",
-      [sha256Hex(body.code.trim().toUpperCase())],
+    const codeHash = sha256Hex(body.code.trim().toUpperCase());
+    const pairing = await ctx.dbPort.runWithScope({ pairingCodeHash: codeHash }, () =>
+      ctx.dbPort.get<{ id: string; org_id: string; user_id: string; expires_at: number; used_at: number | null }>(
+        "SELECT id, org_id, user_id, expires_at, used_at FROM desktop_pairings WHERE code_hash = ?",
+        [codeHash],
+      ),
     );
     if (!pairing || pairing.used_at || pairing.expires_at < Date.now()) {
       throw new ApiError({ code: "validation_failed", status: 400, message: "pairing code is invalid or expired" });
     }
     const token = `odc_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
     const deviceId = randomId();
-    await ctx.dbPort.run("UPDATE desktop_pairings SET used_at = ? WHERE id = ?", [Date.now(), pairing.id]);
-    await ctx.dbPort.run("INSERT INTO desktop_devices (id, org_id, user_id, name, platform, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [deviceId, pairing.org_id, pairing.user_id, body.name, body.platform ?? "", sha256Hex(token), Date.now()]);
-    enqueueOutbox(ctx, "desktop.device.paired", { device_id: deviceId, platform: body.platform ?? "" }, pairing.org_id);
+    await ctx.dbPort.withTenant(pairing.org_id, async (tx) => {
+      await tx.run("UPDATE desktop_pairings SET used_at = ? WHERE id = ?", [Date.now(), pairing.id]);
+      await tx.run("INSERT INTO desktop_devices (id, org_id, user_id, name, platform, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [deviceId, pairing.org_id, pairing.user_id, body.name, body.platform ?? "", sha256Hex(token), Date.now()]);
+    }, { userId: pairing.user_id });
+    await enqueueOutbox(ctx, "desktop.device.paired", { device_id: deviceId, platform: body.platform ?? "" }, pairing.org_id);
     return reply.code(201).send({
       device_id: deviceId,
       token,
@@ -141,7 +152,7 @@ export function registerDesktopRoutes(app: FastifyInstance, ctx: AppContext): vo
   });
 
   app.get("/api/v1/desktop/devices", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const rows = await ctx.dbPort.all<Omit<DeviceRow, "token_hash">>(
       "SELECT id, org_id, user_id, name, platform, last_seen_at, revoked_at, created_at FROM desktop_devices WHERE org_id = ? AND user_id = ? ORDER BY created_at DESC",
       [principal.orgId, principal.userId],
@@ -150,11 +161,11 @@ export function registerDesktopRoutes(app: FastifyInstance, ctx: AppContext): vo
   });
 
   app.delete("/api/v1/desktop/devices/:deviceId", async (request, reply) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const { deviceId } = z.object({ deviceId: z.string() }).parse(request.params);
     await ctx.dbPort.run("UPDATE desktop_devices SET revoked_at = ? WHERE id = ? AND org_id = ?", [Date.now(), deviceId, principal.orgId]);
-    auditFromRequest(ctx.sqlite, { request, principal, action: "desktop.device.revoke", resourceType: "desktop_device", resourceId: deviceId, outcome: "success" });
+    auditFromRequest(ctx, { request, principal, action: "desktop.device.revoke", resourceType: "desktop_device", resourceId: deviceId, outcome: "success" });
     return reply.code(204).send();
   });
 
@@ -163,7 +174,7 @@ export function registerDesktopRoutes(app: FastifyInstance, ctx: AppContext): vo
     const query = z.object({ workspace_dir: z.string().max(512).optional(), include_remote_mcp: z.coerce.boolean().default(true) }).parse(request.query ?? {});
     const workspaceDir = query.workspace_dir ?? process.cwd();
     const deviceToken = bearer(request);
-    const opencode = generateOpencodeConfig(ctx, device.org_id, { desktop: { apiUrl: ctx.env.PUBLIC_API_URL, token: deviceToken } });
+    const opencode = await generateOpencodeConfig(ctx, device.org_id, { desktop: { apiUrl: ctx.env.PUBLIC_API_URL, token: deviceToken } });
     const mcp = { ...builtinMcp(workspaceDir), ...(query.include_remote_mcp ? await remoteMcp(ctx, request, device.org_id, device.user_id, "member") : {}) };
     const models = await ctx.dbPort.all<{ provider_id: string; provider_model_id: string; display_name: string; provider_name: string }>(
       `SELECT m.provider_id, m.provider_model_id, m.display_name, p.name AS provider_name

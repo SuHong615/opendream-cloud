@@ -53,7 +53,7 @@ async function proxy(
   reply: { code: (status: number) => { send: (body?: unknown) => unknown } },
   options: { write?: boolean } = {},
 ): Promise<unknown> {
-  const principal = requireSession(ctx, request);
+  const principal = await requireSession(ctx, request);
   if (options.write) {
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
@@ -64,7 +64,7 @@ async function proxy(
     let audited = false;
     for (let attempt = 0; attempt < 3 && !audited; attempt += 1) {
       try {
-        auditFromRequest(ctx.sqlite, {
+        auditFromRequest(ctx, {
           request,
           principal,
           action: `mcp.proxy.${request.method.toLowerCase()}`,
@@ -180,7 +180,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   /** EdDSA/Ed25519 binding ticket（生产唯一形态）；HMAC �?hub 本地 dev 兼容�?*/
   app.post("/api/v1/mcp-bindings/:bindingId/ticket", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     if (!ctx.env.MCP_TICKET_PRIVATE_KEY) {
       throw new ApiError({ code: "orchestrator_unavailable", status: 503, message: "mcp ticket signing key unavailable" });
@@ -220,7 +220,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
       ...(body.app_id ? { app: body.app_id } : {}),
       ...(body.ttl_seconds ? { ttl_seconds: body.ttl_seconds } : {}),
     });
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "mcp.binding.ticket.issue",
@@ -235,7 +235,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   // ---------------- 工具级策略（control-plane 权威；hub 快照同步 P2�?
   const toolPolicyGet = async (request: FastifyRequest) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ serverId: z.string().min(1) }), request.params, "params");
     const rows = await ctx.dbPort.all<PolicyRow>(
       "SELECT id, tool_name, effect, subject_type, subject_id, subject_role, constraints, require_explicit_allow, priority, updated_at FROM mcp_tool_policies WHERE org_id = ? AND server_id = ? ORDER BY tool_name, priority",
@@ -261,7 +261,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
   };
 
   const toolPolicyPut = async (request: FastifyRequest) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     requireRole(principal, ["owner", "admin"]);
     const params = parseInput(z.object({ serverId: z.string().min(1) }), request.params, "params");
@@ -292,7 +292,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
         );
       }
     });
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       principal,
       action: "mcp.tool_policy.update",
@@ -341,7 +341,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   // ---------------- MCP 调用审计（control-plane 唯一写入方）
   app.get("/api/v1/mcp-call-logs", async (request) => {
-    const principal = requireSession(ctx, request);
+    const principal = await requireSession(ctx, request);
     if (principal.role === "member" || principal.role === "viewer") {
       throw forbidden("audit.read.org required");
     }

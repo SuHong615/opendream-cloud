@@ -95,9 +95,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       email = token.email;
     }
     if (!email) throw badRequest("OIDC user has no email");
-    const identity = ensureDevIdentity(ctx.sqlite, email);
-    const session = startSession(ctx, reply, { userId: identity.user.id, orgId: identity.org.id });
-    auditFromRequest(ctx.sqlite, { request, action: "auth.oidc_login", resourceType: "session", resourceId: session.sid, outcome: "success", orgId: identity.org.id, detail: { email, mode: ctx.env.OIDC_MOCK ? "mock" : "oidc" } });
+    const identity = await ensureDevIdentity(ctx.dbPort, email);
+    const session = startSession(ctx, reply, { userId: identity.user.id, orgId: identity.org.id, role: identity.role });
+    auditFromRequest(ctx, { request, action: "auth.oidc_login", resourceType: "session", resourceId: session.sid, outcome: "success", orgId: identity.org.id, detail: { email, mode: ctx.env.OIDC_MOCK ? "mock" : "oidc" } });
     return reply.redirect(new URL(state.redirect, ctx.env.CONSOLE_BASE_URL).toString());
   });
 
@@ -105,7 +105,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
   app.post("/api/v1/auth/refresh", async (request, reply) => {
     const payload = parseSession(ctx.env, request.headers.cookie);
     if (!payload) throw unauthorized("Session missing or expired");
-    const session = startSession(ctx, reply, { userId: payload.sub, orgId: payload.org });
+    const membership = await findMembership(ctx.dbPort, payload.org, payload.sub);
+    if (!membership) throw unauthorized("Session organization is no longer accessible");
+    const session = startSession(ctx, reply, { userId: payload.sub, orgId: payload.org, role: membership.role });
     return reply.send({ ok: true, session: { user_id: payload.sub, org_id: payload.org, expires_at: new Date(session.expiresAt).toISOString() }, csrf_token: session.csrfToken });
   });
 
@@ -114,9 +116,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       throw forbidden("dev-login is disabled", { reason: "dev_login_disabled" });
     }
     const body = parseInput(devLoginSchema, request.body ?? {});
-    const identity = ensureDevIdentity(ctx.sqlite, body.email);
-    const session = startSession(ctx, reply, { userId: identity.user.id, orgId: identity.org.id });
-    auditFromRequest(ctx.sqlite, {
+    const identity = await ensureDevIdentity(ctx.dbPort, body.email);
+    const session = startSession(ctx, reply, { userId: identity.user.id, orgId: identity.org.id, role: identity.role });
+    auditFromRequest(ctx, {
       request,
       action: "auth.dev_login",
       resourceType: "session",
@@ -147,14 +149,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
   app.get("/api/v1/me", async (request, reply) => {
     const payload = parseSession(ctx.env, request.headers.cookie);
     if (!payload) throw unauthorized("Session missing or expired");
-    const user = findUserById(ctx.sqlite, payload.sub);
+    const user = await findUserById(ctx.dbPort, payload.sub);
     if (!user || user.status !== "active") throw unauthorized("Account is not active");
-    const memberships = ctx.sqlite
-      .query<{ org_id: string; role: string; slug: string; name: string }, [string]>(
+    const memberships = await ctx.dbPort.runWithScope({ orgId: payload.org, userId: payload.sub }, () =>
+      ctx.dbPort.all<{ org_id: string; role: string; slug: string; name: string }>(
         `SELECT m.org_id, m.role, o.slug, o.name FROM memberships m JOIN orgs o ON o.id = m.org_id
          WHERE m.user_id = ? AND m.status = 'active' ORDER BY m.created_at`,
-      )
-      .all(user.id);
+        [user.id],
+      ),
+    );
     const active = memberships.find((m) => m.org_id === payload.org) ?? memberships[0];
     if (!active) throw unauthorized("No active organization");
     const role = active.role as "owner" | "admin" | "member" | "viewer";
@@ -188,7 +191,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       throw badRequest("CSRF token missing or invalid");
     }
     revokeSession(payload.sid);
-    auditFromRequest(ctx.sqlite, {
+    auditFromRequest(ctx, {
       request,
       action: "auth.logout",
       resourceType: "session",

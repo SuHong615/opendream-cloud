@@ -10,7 +10,7 @@ interface OutboxRow {
   id: string;
   org_id: string | null;
   topic: string;
-  payload: string;
+  payload: unknown;
   attempts: number;
 }
 
@@ -18,14 +18,31 @@ let timer: ReturnType<typeof setInterval> | undefined;
 let connection: NatsConnection | undefined;
 const codec = JSONCodec();
 
-/** 与业务写在同一事务中的事件入队（SQLite 单语句天然原子；Postgres 需包事务）。 */
-export function enqueueOutbox(ctx: AppContext, topic: string, payload: Record<string, unknown>, orgId?: string | null): string {
+/** 与业务写在同一事务中的事件入队（PostgreSQL 使用 dbPort）。 */
+export async function enqueueOutbox(ctx: AppContext, topic: string, payload: Record<string, unknown>, orgId?: string | null): Promise<string> {
   const id = randomId();
   const now = Date.now();
-  ctx.sqlite
-    .query("INSERT INTO outbox_events (id, org_id, topic, payload, status, attempts, available_at, created_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)")
-    .run(id, orgId ?? null, topic, JSON.stringify(payload), now, now);
+  const params = [id, orgId ?? null, topic, JSON.stringify(payload), now, now];
+  const sql =
+    "INSERT INTO outbox_events (id, org_id, topic, payload, status, attempts, available_at, created_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)";
+  if (orgId) {
+    await ctx.dbPort.withTenant(orgId, (tx) => tx.run(sql, params));
+  } else {
+    await ctx.dbPort.run(sql, params);
+  }
   return id;
+}
+
+function payloadOf(value: unknown): Record<string, unknown> {
+  if (value === null || value === undefined) return {};
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return value as Record<string, unknown>;
 }
 
 async function ensureConnection(ctx: AppContext): Promise<NatsConnection | null> {
@@ -41,28 +58,31 @@ async function ensureConnection(ctx: AppContext): Promise<NatsConnection | null>
 }
 
 async function publishOne(ctx: AppContext, row: OutboxRow): Promise<void> {
-  const claimed = ctx.sqlite
-    .query("UPDATE outbox_events SET status = 'publishing' WHERE id = ? AND status = 'pending'")
-    .run(row.id);
+  const claimed = await ctx.dbPort.run("UPDATE outbox_events SET status = 'publishing' WHERE id = ? AND status = 'pending'", [row.id]);
   if (claimed.changes === 0) return;
   const nc = await ensureConnection(ctx);
   try {
     if (!nc) {
       // 本地无 NATS：保留事件但标记为 published-local，避免无限重试；接入 NATS 后可重放。
-      ctx.sqlite
-        .query("UPDATE outbox_events SET status = 'published', published_at = ?, last_error = 'nats_disabled' WHERE id = ?")
-        .run(Date.now(), row.id);
+      await ctx.dbPort.run(
+        "UPDATE outbox_events SET status = 'published', published_at = ?, last_error = 'nats_disabled' WHERE id = ?",
+        [Date.now(), row.id],
+      );
       return;
     }
-    nc.publish(row.topic, codec.encode({ id: row.id, org_id: row.org_id, topic: row.topic, ...JSON.parse(row.payload) }));
-    ctx.sqlite.query("UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?").run(Date.now(), row.id);
+    nc.publish(row.topic, codec.encode({ id: row.id, org_id: row.org_id, topic: row.topic, ...payloadOf(row.payload) }));
+    await ctx.dbPort.run("UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?", [Date.now(), row.id]);
   } catch (error) {
     const attempts = row.attempts + 1;
     const failed = attempts >= 10;
     const backoff = Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
-    ctx.sqlite
-      .query("UPDATE outbox_events SET status = ?, attempts = ?, available_at = ?, last_error = ? WHERE id = ?")
-      .run(failed ? "failed" : "pending", attempts, Date.now() + backoff, error instanceof Error ? error.message : String(error), row.id);
+    await ctx.dbPort.run("UPDATE outbox_events SET status = ?, attempts = ?, available_at = ?, last_error = ? WHERE id = ?", [
+      failed ? "failed" : "pending",
+      attempts,
+      Date.now() + backoff,
+      error instanceof Error ? error.message : String(error),
+      row.id,
+    ]);
   }
 }
 
@@ -74,12 +94,13 @@ export async function drainOutbox(ctx: AppContext): Promise<number> {
 
 async function drainRows(ctx: AppContext): Promise<number> {
   // 恢复长时间停留在 publishing 的事件（进程崩溃）
-  ctx.sqlite
-    .query("UPDATE outbox_events SET status = 'pending' WHERE status = 'publishing' AND available_at < ?")
-    .run(Date.now() - 60_000);
-  const rows = ctx.sqlite
-    .query<OutboxRow, [number]>("SELECT id, org_id, topic, payload, attempts FROM outbox_events WHERE status = 'pending' AND available_at <= ? ORDER BY created_at LIMIT 50")
-    .all(Date.now());
+  await ctx.dbPort.run("UPDATE outbox_events SET status = 'pending' WHERE status = 'publishing' AND available_at < ?", [
+    Date.now() - 60_000,
+  ]);
+  const rows = await ctx.dbPort.all<OutboxRow>(
+    "SELECT id, org_id, topic, payload, attempts FROM outbox_events WHERE status = 'pending' AND available_at <= ? ORDER BY created_at LIMIT 50",
+    [Date.now()],
+  );
   for (const row of rows) await publishOne(ctx, row);
   return rows.length;
 }

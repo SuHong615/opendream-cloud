@@ -82,15 +82,14 @@ export interface GenerateOptions {
 }
 
 /** 生成 opencode v2 配置（不写文件）。 */
-export function generateOpencodeConfig(ctx: AppContext, orgId: string, options: GenerateOptions = {}): OpencodeConfig {
-  const providers = ctx.sqlite
-    .query<ProviderRow, [string, string]>(
-      `SELECT id, org_id, name, kind, base_url, enabled, api_key_cipher, default_model_id, is_active, preset_id
-       FROM model_providers
-       WHERE enabled = 1 AND (org_id IS NULL OR org_id = ?)
-       ORDER BY CASE WHEN org_id = ? THEN 0 ELSE 1 END, is_active DESC, created_at`,
-    )
-    .all(orgId, orgId);
+export async function generateOpencodeConfig(ctx: AppContext, orgId: string, options: GenerateOptions = {}): Promise<OpencodeConfig> {
+  const providers = await ctx.dbPort.all<ProviderRow>(
+    `SELECT id, org_id, name, kind, base_url, enabled, api_key_cipher, default_model_id, is_active, preset_id
+     FROM model_providers
+     WHERE enabled = 1 AND (org_id IS NULL OR org_id = ?)
+     ORDER BY CASE WHEN org_id = ? THEN 0 ELSE 1 END, is_active DESC, created_at`,
+    [orgId, orgId],
+  );
   const secret = secretKeyFor(ctx.env);
   const usedKeys = new Set<string>();
   const output: OpencodeConfig = {
@@ -106,11 +105,10 @@ export function generateOpencodeConfig(ctx: AppContext, orgId: string, options: 
   for (const provider of providers) {
     const apiKey = decryptSecret(secret, provider.api_key_cipher);
     if (!apiKey) continue; // 历史 LiteLLM 等无加密凭证的 provider 不下发
-    const models = ctx.sqlite
-      .query<ModelRow, [string]>(
-        "SELECT id, provider_id, provider_model_id, display_name, enabled FROM models WHERE provider_id = ? AND enabled = 1 ORDER BY display_name",
-      )
-      .all(provider.id);
+    const models = await ctx.dbPort.all<ModelRow>(
+      "SELECT id, provider_id, provider_model_id, display_name, enabled FROM models WHERE provider_id = ? AND enabled = 1 ORDER BY display_name",
+      [provider.id],
+    );
     if (models.length === 0) continue;
     const key = providerKeyFor(provider, usedKeys);
     const modelEntries: Record<string, { name: string }> = {};
@@ -141,15 +139,15 @@ export function generateOpencodeConfig(ctx: AppContext, orgId: string, options: 
 }
 
 /** 供 GET /model-config/preview 使用：与写盘配置同构，但 apiKey 已脱敏。 */
-export function previewOpencodeConfig(ctx: AppContext, orgId: string): OpencodeConfig {
+export async function previewOpencodeConfig(ctx: AppContext, orgId: string): Promise<OpencodeConfig> {
   return generateOpencodeConfig(ctx, orgId, { redactSecrets: true });
 }
 
 /** 原子写入 OPENCODE_CONFIG_OUT；失败只记录日志，不阻塞请求。 */
-export function writeOpencodeConfig(ctx: AppContext, orgId: string): { written: boolean; path: string; error?: string } {
+export async function writeOpencodeConfig(ctx: AppContext, orgId: string): Promise<{ written: boolean; path: string; error?: string }> {
   const path = resolve(ctx.env.OPENCODE_CONFIG_OUT);
   try {
-    const config = generateOpencodeConfig(ctx, orgId);
+    const config = await generateOpencodeConfig(ctx, orgId);
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8" });
