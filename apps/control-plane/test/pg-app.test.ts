@@ -51,7 +51,10 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     await migratePostgres(adminUrl!);
     // CI uses scram auth; give the test-only app role a password (created by migrations as LOGIN).
     await admin((client) => client.query(`ALTER ROLE opencode_app PASSWORD '${APP_PASSWORD}'`));
-    appUrl = adminUrl!.replace("://postgres@", "://opencode_app@").replace("://postgres:", `://opencode_app:${APP_PASSWORD}@`);
+    const adminClientUrl = new URL(adminUrl!);
+    adminClientUrl.username = "opencode_app";
+    adminClientUrl.password = APP_PASSWORD;
+    appUrl = adminClientUrl.toString();
     dir = mkdtempSync(join(tmpdir(), "oc-pg-app-"));
     const env = loadEnv({
       ...process.env,
@@ -67,7 +70,7 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
       TICKET_SECRET: "test-ticket-secret-0123456789",
       OPENCODE_CONFIG_OUT: join(dir, "opencode.json"),
     });
-    const built = await buildApp({ env, quiet: true });
+    const built = await buildApp({ env, quiet: process.env.OC_TEST_DEBUG !== "1" });
     app = built.app;
     ctx = built.ctx;
     await app.ready();
