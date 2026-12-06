@@ -1,4 +1,4 @@
-﻿-- P0-M4a: workspace entitlements and permission keys.
+-- P0-M4a: workspace entitlements and permission keys.
 -- Entitlements are user-scoped grants attached to a team. They are independent of the caller's
 -- role (org/team admins manage them but do not receive a personal workspace automatically).
 CREATE TABLE IF NOT EXISTS workspace_entitlements (
