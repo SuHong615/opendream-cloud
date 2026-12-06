@@ -20,6 +20,7 @@ export interface WorkspaceResources {
 export interface Workspace {
   id: string;
   org_id: string;
+  team_id?: string | null;
   owner_user_id: string;
   display_name: string;
   slug?: string | null;
@@ -68,6 +69,8 @@ export interface OrgSummary {
   id: string;
   name: string;
   slug?: string;
+  role: string;
+  plan?: string;
 }
 
 export interface Me {
@@ -78,10 +81,13 @@ export interface Me {
     avatar_url?: string | null;
     locale?: string;
     status: string;
+    created_at?: string;
   };
   orgs: OrgSummary[];
   active_org: OrgSummary;
-  permissions?: string[];
+  permissions: string[];
+  roles_allowed: string[];
+  active_role: string;
   entitlements?: {
     max_workspaces?: number;
     default_model?: string;
@@ -170,4 +176,63 @@ export interface ApiErrorBody {
 
 export interface ApiErrorEnvelope {
   error: ApiErrorBody;
+}
+
+export interface Team {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+  member_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TeamMember {
+  id?: string;
+  team_id: string;
+  user_id: string;
+  role: string;
+  email: string;
+  display_name: string;
+  created_at: string;
+}
+
+export interface ScimToken {
+  id: string;
+  org_id?: string;
+  label: string | null;
+  prefix?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  last_used_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  plaintext?: string;
+  warning?: string;
+}
+
+export interface OrgDomain {
+  id: string;
+  org_id?: string;
+  domain: string;
+  verified: boolean;
+  verified_at?: string | null;
+  verification_token?: string | null;
+  created_at: string;
+}
+
+export interface IdpConfig {
+  issuer: string | null;
+  client_id: string | null;
+  scopes?: string | null;
+  enabled?: boolean;
+  updated_at?: string | null;
+}
+
+export interface SwitchOrgResponse {
+  session: { user_id: string; org_id: string; expires_at: string };
+  org: OrgSummary & { role: string };
+  csrf_token: string;
 }
