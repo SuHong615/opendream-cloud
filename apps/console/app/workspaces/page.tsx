@@ -9,7 +9,10 @@ import { AppShell } from "@/components/app-shell";
 import { Banner, Button, EmptyState, ErrorState, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, isUnavailable, relativeTime } from "@/lib/api";
 import { mockWorkspaces } from "@/lib/mock";
+import { mockFallbackAllowed } from "@/lib/p0";
 import type { Workspace } from "@/lib/types";
+
+const ALLOW_MOCK_FALLBACK = mockFallbackAllowed();
 
 const STAGE_LABEL: Record<string, string> = {
   provisioning: "分配资源 / 拉取镜像",
@@ -47,17 +50,21 @@ export default function WorkspacesPage() {
         timer.current = setTimeout(() => load({ silent: true }), 2000);
       }
     } catch (err) {
-      if (isUnavailable(err)) {
+      if (isUnavailable(err) && ALLOW_MOCK_FALLBACK) {
         setDemo(true);
         setWorkspaces(mockWorkspaces);
         setError(null);
-      } else if (err instanceof ApiError && err.status === 404) {
-        setWorkspaces([]);
       } else if (err instanceof ApiError && err.status === 401) {
         // redirect handled by api layer
+      } else if (err instanceof ApiError && err.status === 404) {
+        setWorkspaces([]);
       } else if (err instanceof ApiError) {
+        setDemo(false);
+        setWorkspaces([]);
         setError({ message: err.message, requestId: err.requestId });
       } else {
+        setDemo(false);
+        setWorkspaces([]);
         setError({ message: "加载工作区失败" });
       }
     } finally {
@@ -82,12 +89,16 @@ export default function WorkspacesPage() {
       });
       void load({ silent: true });
     } catch (err) {
-      if (isUnavailable(err)) {
+      if (isUnavailable(err) && ALLOW_MOCK_FALLBACK) {
         setDemo(true);
         setWorkspaces(mockWorkspaces);
         setError(null);
       } else if (err instanceof ApiError) {
+        setDemo(false);
         setError({ message: err.message, requestId: err.requestId });
+      } else {
+        setDemo(false);
+        setError({ message: "创建工作区失败，请重试" });
       }
     } finally {
       setCreating(false);

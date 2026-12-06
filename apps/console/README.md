@@ -27,10 +27,10 @@ API_PROXY_TARGET=http://127.0.0.1:4000 bun run dev
 
 ## 页面
 
-- `/login`：dev-login（生产接 OIDC）；失败显示 `error.reason` + `request_id`。
-- `/workspaces`：列表/创建/拉起进度（阶段式，无百分比）、示例数据降级（控制面不可达时）。
+- `/login`：生产仅展示企业 SSO；dev-login 只在非 production 环境显示。失败显示 `error.reason` + `request_id`。
+- `/workspaces`：列表/创建/拉起进度（阶段式，无百分比）；示例数据降级只在非 production 环境可用。
 - `/workspaces/[id]`：状态详情、打开（access-ticket → 新标签页）、唤醒（`/start`）、销毁二次确认（输入工作区名 + 知悉数据影响 + 系统先快照、个人不可删 PVC）。
-- `/models`：**模型供应商管理（CC Switch 风格）**——预设/CRUD/测试连通/设为默认/配置预览；强调 opencode 不自带模型，模型全部由平台下发。接口未就绪时使用内置预设与示例供应商（DEV）。
+- `/models`：**模型供应商管理（CC Switch 风格）**——预设/CRUD/测试连通/设为默认/配置预览；强调 opencode 不自带模型，模型全部由平台下发。接口未就绪时仅开发环境使用内置预设与示例供应商（DEV）；production 显示错误/空态。
 - `/apps`：**应用中心**——应用列表（真实 API，app-center 不可用时展示示例数据）、状态/我的角色/打开与详情入口。
 - `/apps/[id]`：应用详情——**协作者与权限**（owner/admin/editor/operator/viewer × view/use/edit/share/deploy/rollback/delete）、**分享设置**（public/org/team/user + 角色 + 有效期 + SSO 提示）、**版本与回滚**、**审计入口**、**对话式修改抽屉**（对话 → patch 提案 → diff → 批准/拒绝 → 新版本）。
 - `/skills`：Skill 中心——分页卡片网格；「新增 Skill」右侧上传抽屉（SKILL.md/.zip 拖入读取文本）；宽抽屉详情页签：内容/代码/审查/调试/版本/启用；提交审查、批准/拒绝、发布、撤回、回滚、调试、启停、安装/卸载、删除（抽屉内联二次确认，无 modal）。
@@ -46,13 +46,23 @@ API_PROXY_TARGET=http://127.0.0.1:4000 bun run dev
 - `/memory`：记忆与经验——Memory 列表/搜索/新增/删除评分、Experience 列表/搜索。
 - `/observability`：可观测——工作区/Token/成本/错误率/MCP/评测总览卡片、24h SVG 趋势、服务健康。
 - `/org`：组织与配额——组织信息、配额使用率、成员角色/邀请/移除。
-- `/audit`：审计列表（403 无权限态 / 空态 / 错误态 / 示例降级）。
+- `/audit`：审计列表（403 无权限态 / 空态 / 错误态）；示例降级只在非 production 环境可用。
+
+## P0 导航冻结与生产安全
+
+生产（`NODE_ENV=production`）固定启用六模块导航：我的工作区、组织与团队、模型中心、能力目录、审计/用量/配额、企业接入检查清单。开发环境可设置 `NEXT_PUBLIC_P0_MODULES=1` 启用同一冻结行为。
+
+`middleware.ts` 在旧页面挂载前将非 P0 路由重写到 `/p0-frozen`，页面级 `AppShell` 再做一层防御。应用、工作流、数字员工、小队、军团、指挥中心、`/studio`、`/admin` 等 P0 外模块不展示 mock 数据，也不提供写入按钮。
+
+Shell 的用户、组织、角色与套餐全部来自 `/api/v1/me`。401 跳转 `/login`，403 显示无权页，网络错误显示可重试错误态。production 不允许 dev-login、示例身份、DEV Banner 或 mock fallback。
+
+企业接入检查清单的工作区策略步骤没有对应运行时 API，页面明确显示 TODO；不伪造策略状态。
 
 ## 约定
 
 - 错误两层模型：`error.code` 通用处理，`error.reason` 决定可操作文案；`request_id` 展示给用户。
 - 所有关键元素带 `data-testid`（`login-*`、`workspace-*`、`destroy-*`、`model-*`、`provider-*`、`app-*`、`member-*`、`share-*`、`collab-*`、`version-*`、`diff-*`、`audit-row`）。
-- 控制面不可达（网络/代理/真正 5xx）时使用 `lib/mock.ts` / `lib/app-collab-mock.ts` 示例数据并显示 DEV Banner；**绝不掩盖 401/403**。
+- 控制面不可达（网络/代理/真正 5xx）时只有非 production 环境可使用 `lib/mock.ts` / `lib/app-collab-mock.ts` 示例数据并显示 DEV Banner；production 必须显示错误/空态，**绝不掩盖 401/403**。
 - 写操作（ensure/start/ticket/destroy）自动带 `x-csrf-token`（从 `oc_csrf` Cookie 读取；`Secure` Cookie 需 localhost 打开）。
 - 明暗主题持久化在 `localStorage.oc.theme`；跟随系统首次默认。
 - 无外部字体/图标依赖，构建不依赖网络。

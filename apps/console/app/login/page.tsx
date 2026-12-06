@@ -7,6 +7,9 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError, api } from "@/lib/api";
 import { Banner, Button } from "@/components/ui";
+import { mockFallbackAllowed } from "@/lib/p0";
+
+const DEV_LOGIN_ENABLED = mockFallbackAllowed();
 
 const HERO_POINTS = [
   "4C8G 云端 opencode 工作区，退出不销毁",
@@ -17,7 +20,7 @@ const HERO_POINTS = [
 function LoginInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const [email, setEmail] = useState("lilei@xingyun.example");
+  const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{
     message: string;
@@ -28,6 +31,7 @@ function LoginInner() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!DEV_LOGIN_ENABLED) return;
     if (!email.includes("@")) {
       setError({ message: "请输入正确的企业邮箱" });
       return;
@@ -44,7 +48,7 @@ function LoginInner() {
       router.push(safe);
     } catch (err) {
       if (err instanceof ApiError) {
-        setOffline(err.status >= 500);
+        setOffline(err.status === 0 || err.status >= 500 || err.code === "proxy_unavailable");
         setError({
           message: err.message,
           reason: err.displayReason,
@@ -72,7 +76,6 @@ function LoginInner() {
           OD
         </span>
         <span className="text-sm font-semibold">OpenDream Cloud</span>
-        <span className="ml-2 hidden oc-badge sm:inline-flex">企业版</span>
         <div className="flex-1" />
         <span className="text-xs text-fg-tertiary">云端 AI 工程平台</span>
       </header>
@@ -131,26 +134,32 @@ function LoginInner() {
         >
           <h2 className="text-xl font-semibold">登录 OpenDream Cloud</h2>
           <p className="mt-1.5 text-sm text-fg-secondary">
-            使用企业账号继续；首次登录将自动创建工作区。
+            {DEV_LOGIN_ENABLED
+              ? "开发环境可使用本地账号；生产环境仅支持企业 SSO。"
+              : "使用企业 SSO 继续；首次登录将按组织策略自动创建工作区。"}
           </p>
 
-          <label className="oc-field-label mt-6" htmlFor="email">
-            企业邮箱
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            className="oc-input"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            data-testid="login-email"
-            required
-            placeholder="name@company.com"
-          />
-          <p className="oc-field-hint">
-            开发环境使用 dev-login；生产环境跳转企业 SSO（OIDC）。
-          </p>
+          {DEV_LOGIN_ENABLED && (
+            <>
+              <label className="oc-field-label mt-6" htmlFor="email">
+                企业邮箱
+              </label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                className="oc-input"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                data-testid="login-email"
+                required
+                placeholder="name@company.com"
+              />
+              <p className="oc-field-hint">
+                仅开发环境显示 dev-login；接口失败时展示 reason 与 request_id。
+              </p>
+            </>
+          )}
 
           {error && (
             <div
@@ -175,19 +184,21 @@ function LoginInner() {
             </div>
           )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            loading={loading}
-            className="mt-5 w-full"
-            data-testid="login-submit"
-          >
-            {loading ? "正在登录…" : "开发登录 / 本地体验"}
-          </Button>
+          {DEV_LOGIN_ENABLED && (
+            <Button
+              type="submit"
+              variant="primary"
+              loading={loading}
+              className="mt-5 w-full"
+              data-testid="login-submit"
+            >
+              {loading ? "正在登录…" : "开发登录 / 本地体验"}
+            </Button>
+          )}
 
           <a
             href="/api/v1/auth/login"
-            className="oc-btn mt-3 w-full justify-center"
+            className={`oc-btn w-full justify-center ${DEV_LOGIN_ENABLED ? "mt-3" : "mt-6"}`}
             data-testid="login-sso"
           >
             企业 SSO 登录（OIDC）
@@ -196,15 +207,23 @@ function LoginInner() {
           {offline && (
             <div className="mt-4" data-testid="login-offline">
               <Banner tone="warn">
-                控制面服务暂不可用。可以稍后重试，或先进入演示控制台查看界面。
+                {DEV_LOGIN_ENABLED
+                  ? "控制面服务暂不可用。可以稍后重试，或先进入开发演示控制台查看界面。"
+                  : "控制面服务暂不可用，请稍后重试。生产环境不会加载示例身份或示例数据。"}
               </Banner>
-              <a
-                href="/workspaces"
-                className="oc-btn mt-3 w-full"
-                data-testid="login-demo-link"
-              >
-                进入演示控制台（示例数据）
-              </a>
+              {DEV_LOGIN_ENABLED ? (
+                <a
+                  href="/workspaces"
+                  className="oc-btn mt-3 w-full"
+                  data-testid="login-demo-link"
+                >
+                  进入开发演示控制台（示例数据）
+                </a>
+              ) : (
+                <Button type="button" className="mt-3 w-full" onClick={() => window.location.reload()} data-testid="login-retry">
+                  重试
+                </Button>
+              )}
             </div>
           )}
 

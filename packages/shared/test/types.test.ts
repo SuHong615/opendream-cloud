@@ -39,7 +39,7 @@ describe("Zod 公共类型", () => {
   });
 
   test("组织角色", () => {
-    expect(zOrgRole.options).toEqual(["owner", "admin", "member", "viewer"]);
+    expect(zOrgRole.options).toEqual(["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]);
   });
 
   test("销毁请求必须确认数据丢失", () => {

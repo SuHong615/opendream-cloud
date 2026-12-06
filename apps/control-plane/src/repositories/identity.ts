@@ -34,6 +34,7 @@ export interface ScimTokenRow {
   id: string;
   org_id: string;
   label: string | null;
+  prefix: string | null;
   created_by: string | null;
   created_at: number;
   expires_at: number | null;
@@ -135,28 +136,28 @@ export async function findScimToken(ctx: AppContext, orgId: string, id: string):
 
 export async function insertScimToken(
   ctx: AppContext,
-  input: { orgId: string; tokenHash: string; label: string | null; createdBy: string; expiresAt: number | null; id?: string },
+  input: { orgId: string; tokenHash: string; prefix: string; label: string | null; createdBy: string; expiresAt: number | null; id?: string },
 ): Promise<{ id: string; createdAt: number }> {
   const id = input.id ?? randomId();
   const now = Date.now();
   await ctx.dbPort.run(
-    "INSERT INTO scim_tokens (id, org_id, token_hash, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [id, input.orgId, input.tokenHash, input.label, input.createdBy, now, input.expiresAt],
+    "INSERT INTO scim_tokens (id, org_id, token_hash, prefix, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [id, input.orgId, input.tokenHash, input.prefix, input.label, input.createdBy, now, input.expiresAt],
   );
   return { id, createdAt: now };
 }
 
 export async function rotateScimToken(
   ctx: AppContext,
-  input: { orgId: string; previousId: string; tokenHash: string; label: string | null; createdBy: string; expiresAt: number | null },
+  input: { orgId: string; previousId: string; tokenHash: string; prefix: string; label: string | null; createdBy: string; expiresAt: number | null },
 ): Promise<{ id: string; createdAt: number }> {
   const id = randomId();
   const now = Date.now();
   await ctx.dbPort.transaction(async (tx) => {
     await tx.run("UPDATE scim_tokens SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL", [now, input.previousId, input.orgId]);
     await tx.run(
-      "INSERT INTO scim_tokens (id, org_id, token_hash, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [id, input.orgId, input.tokenHash, input.label, input.createdBy, now, input.expiresAt],
+      "INSERT INTO scim_tokens (id, org_id, token_hash, prefix, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, input.orgId, input.tokenHash, input.prefix, input.label, input.createdBy, now, input.expiresAt],
     );
   });
   return { id, createdAt: now };

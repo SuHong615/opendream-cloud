@@ -9,11 +9,13 @@ import { ApiError, conflict, notFound } from "../lib/errors";
 import { randomId, sha256Hex } from "../lib/crypto";
 import { iso, parseJson } from "../lib/http";
 import { resolvePolicy, listEnabledModels } from "./policy";
+import { canonicalRole, type TenantRole } from "../lib/permissions";
 
 export interface WorkspaceRow {
   id: string;
   org_id: string;
   owner_user_id: string;
+  team_id: string | null;
   display_name: string;
   slug: string;
   state: WorkspaceState;
@@ -56,6 +58,98 @@ export function canTransition(from: WorkspaceState, to: WorkspaceState): boolean
 
 export async function findWorkspace(db: DatabasePort, id: string): Promise<WorkspaceRow | undefined> {
   return (await db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL", [id])) ?? undefined;
+}
+
+export async function findWorkspaceInOrg(
+  db: DatabasePort,
+  id: string,
+  orgId: string,
+): Promise<WorkspaceRow | undefined> {
+  return (
+    (await db.get<WorkspaceRow>(
+      "SELECT * FROM workspaces WHERE id = ? AND org_id = ? AND deleted_at IS NULL",
+      [id, orgId],
+    )) ?? undefined
+  );
+}
+
+export async function updateWorkspaceSettings(
+  db: DatabasePort,
+  id: string,
+  input: { displayName?: string | null; modelDefault?: string | null },
+): Promise<WorkspaceRow> {
+  const now = Date.now();
+  const result = await db.run(
+    `UPDATE workspaces
+        SET display_name = COALESCE(?, display_name),
+            model_default = COALESCE(?, model_default),
+            updated_at = ?,
+            version = version + 1
+      WHERE id = ? AND deleted_at IS NULL`,
+    [input.displayName ?? null, input.modelDefault ?? null, now, id],
+  );
+  if (result.changes !== 1) throw notFound("workspace not found", "workspace_not_found");
+  const row = await findWorkspace(db, id);
+  if (!row) throw notFound("workspace not found", "workspace_not_found");
+  return row;
+}
+
+export async function requestWorkspaceDestroy(
+  db: DatabasePort,
+  workspace: WorkspaceRow,
+  actorId: string,
+  scheduledAt: number,
+  now = Date.now(),
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const result = await tx.run(
+      `UPDATE workspaces
+          SET destroy_requested_at = COALESCE(destroy_requested_at, ?),
+              destroy_scheduled_at = ?, updated_at = ?, version = version + 1
+        WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+      [now, scheduledAt, now, workspace.id, workspace.org_id],
+    );
+    if (result.changes !== 1) throw notFound("workspace not found", "workspace_not_found");
+    await tx.run(
+      `INSERT INTO workspace_events
+        (id, org_id, workspace_id, type, from_state, to_state, actor_type, actor_id, metadata, created_at)
+       VALUES (?, ?, ?, 'destroy_requested', ?, ?, 'user', ?, ?, ?)`,
+      [
+        randomId(),
+        workspace.org_id,
+        workspace.id,
+        workspace.state,
+        workspace.state,
+        actorId,
+        JSON.stringify({ scheduled_at: scheduledAt }),
+        now,
+      ],
+    );
+  });
+}
+
+export async function cancelWorkspaceDestroy(
+  db: DatabasePort,
+  workspace: WorkspaceRow,
+  actorId: string,
+  now = Date.now(),
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const result = await tx.run(
+      `UPDATE workspaces
+          SET destroy_requested_at = NULL, destroy_scheduled_at = NULL,
+              updated_at = ?, version = version + 1
+        WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+      [now, workspace.id, workspace.org_id],
+    );
+    if (result.changes !== 1) throw notFound("workspace not found", "workspace_not_found");
+    await tx.run(
+      `INSERT INTO workspace_events
+        (id, org_id, workspace_id, type, actor_type, actor_id, metadata, created_at)
+       VALUES (?, ?, ?, 'destroy_canceled', 'user', ?, '{}', ?)`,
+      [randomId(), workspace.org_id, workspace.id, actorId, now],
+    );
+  });
 }
 
 export async function requireOwnedWorkspace(db: DatabasePort, principal: Principal, id: string): Promise<WorkspaceRow> {
@@ -105,11 +199,121 @@ export async function transition(
   return updated;
 }
 
+export async function listWorkspacesForPrincipal(
+  db: DatabasePort,
+  principal: Principal,
+): Promise<WorkspaceRow[]> {
+  const role = canonicalRole(principal.role) ?? "viewer";
+  if (role === "org_admin" || role === "auditor") {
+    return db.all<WorkspaceRow>(
+      "SELECT * FROM workspaces WHERE org_id = ? AND deleted_at IS NULL ORDER BY created_at DESC",
+      [principal.orgId],
+    );
+  }
+  if (role === "team_admin" || role === "operator") {
+    return db.all<WorkspaceRow>(
+      `SELECT DISTINCT w.* FROM workspaces w
+        JOIN team_members tm ON tm.org_id = w.org_id AND tm.team_id = w.team_id
+       WHERE w.org_id = ? AND tm.user_id = ? AND w.deleted_at IS NULL
+       ORDER BY w.created_at DESC`,
+      [principal.orgId, principal.userId],
+    );
+  }
+  return db.all<WorkspaceRow>(
+    "SELECT * FROM workspaces WHERE org_id = ? AND owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC",
+    [principal.orgId, principal.userId],
+  );
+}
+
+/** Resolve and validate team attribution for a new workspace or usage record. */
+export async function resolveAttributedTeamId(
+  db: DatabasePort,
+  input: { orgId: string; userId: string; requestedTeamId?: string | null },
+): Promise<{ teamId: string; unattributed: boolean }> {
+  if (input.requestedTeamId) {
+    const member = await db.get<{ team_id: string }>(
+      "SELECT team_id FROM team_members WHERE org_id = ? AND team_id = ? AND user_id = ?",
+      [input.orgId, input.requestedTeamId, input.userId],
+    );
+    if (!member) throw new ApiError({ code: "forbidden", status: 403, message: "caller is not a member of the requested team" });
+    return { teamId: member.team_id, unattributed: false };
+  }
+  const team = await db.get<{ id: string }>(
+    `SELECT t.id FROM teams t
+       JOIN team_members tm ON tm.team_id = t.id AND tm.org_id = t.org_id
+      WHERE t.org_id = ? AND tm.user_id = ?
+      ORDER BY t.is_default DESC, t.created_at ASC LIMIT 1`,
+    [input.orgId, input.userId],
+  );
+  if (!team) throw new ApiError({ code: "conflict", status: 409, message: "workspace and usage records require a team" });
+  return { teamId: team.id, unattributed: false };
+}
+
+export async function insertWorkspaceRow(
+  db: DatabasePort,
+  input: {
+    id: string;
+    orgId: string;
+    ownerUserId: string;
+    teamId: string;
+    displayName: string;
+    host: string;
+    modelDefault?: string | undefined;
+    storageSize?: string | undefined;
+    now: number;
+  },
+): Promise<void> {
+  const image = "registry.opencode.local/opencode-workspace";
+  const imageDigest = "sha256:dev-mock";
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO workspaces (id, org_id, team_id, owner_user_id, display_name, slug, state, host, image, image_digest,
+        cpu_request, mem_request, pvc_size, config_revision, model_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'provisioning', ?, ?, ?, '4', '8Gi', ?, 1, ?, ?, ?)`,
+      [
+        input.id,
+        input.orgId,
+        input.teamId,
+        input.ownerUserId,
+        input.displayName,
+        input.id.slice(0, 8),
+        input.host,
+        image,
+        imageDigest,
+        input.storageSize ?? "20Gi",
+        input.modelDefault ?? null,
+        input.now,
+        input.now,
+      ],
+    );
+    await tx.run(
+      `INSERT INTO workspace_events (id, org_id, workspace_id, type, to_state, actor_type, actor_id, metadata, created_at)
+       VALUES (?, ?, ?, 'state_changed', 'provisioning', 'user', ?, '{}', ?)`,
+      [randomId(), input.orgId, input.id, input.ownerUserId, input.now],
+    );
+  });
+}
+
+export async function isWorkspaceTeamMember(
+  db: DatabasePort,
+  workspace: WorkspaceRow,
+  userId: string,
+): Promise<boolean> {
+  if (!workspace.team_id) return false;
+  return (
+    (await db.get<{ id: string }>(
+      "SELECT id FROM team_members WHERE org_id = ? AND team_id = ? AND user_id = ?",
+      [workspace.org_id, workspace.team_id, userId],
+    )) !== null
+  );
+}
+
 export function serializeWorkspace(env: Env, workspace: WorkspaceRow) {
   return {
     id: workspace.id,
     org_id: workspace.org_id,
     owner_user_id: workspace.owner_user_id,
+    team_id: workspace.team_id,
     display_name: workspace.display_name,
     slug: workspace.slug,
     state: workspace.state,
@@ -160,6 +364,26 @@ function stageOf(
   }
 }
 
+/** Auditors receive metadata only: no host, URL, runtime configuration, or resource details. */
+export function serializeWorkspaceForRole(env: Env, workspace: WorkspaceRow, role: TenantRole) {
+  const full = serializeWorkspace(env, workspace);
+  if (role !== "auditor") return full;
+  return {
+    id: full.id,
+    org_id: full.org_id,
+    owner_user_id: full.owner_user_id,
+    team_id: full.team_id,
+    display_name: full.display_name,
+    state: full.state,
+    stage: full.stage,
+    state_reason: full.state_reason,
+    created_at: full.created_at,
+    updated_at: full.updated_at,
+    last_active_at: full.last_active_at,
+    last_activity_at: full.last_activity_at,
+  };
+}
+
 export async function createMockVirtualKey(db: DatabasePort, workspaceId: string, orgId: string, principal: Principal): Promise<void> {
   const resolved = await resolvePolicy(db, principal);
   const alias = `oc-ws-${workspaceId.slice(0, 8)}`;
@@ -176,6 +400,7 @@ export async function createMockVirtualKey(db: DatabasePort, workspaceId: string
 
 export interface CreateWorkspaceInput {
   display_name: string;
+  team_id?: string | undefined;
   model_default?: string | undefined;
   storage_size?: string | undefined;
 }

@@ -76,7 +76,11 @@ export function SharePanel({
         if (demo) throw new Error("demo");
         const result =
           type === "team"
-            ? await api.listOrgTeams(orgId || "org-1", query)
+            ? await api.listTeams().then((teams) => ({
+                items: teams.items
+                  .filter((team) => !query || `${team.name} ${team.slug}`.toLowerCase().includes(query.toLowerCase()))
+                  .map((team) => ({ id: team.id, name: team.name || team.slug, display_name: team.name, email: undefined as string | undefined })),
+              }))
             : await api.listOrgMembers(orgId || "org-1", query);
         if (cancelled) return;
         const items = result.items as Array<{

@@ -7,7 +7,10 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { ApiError, api, formatTime, isUnavailable } from "@/lib/api";
+import { mockFallbackAllowed } from "@/lib/p0";
 import type { AuditLog } from "@/lib/api";
+
+const ALLOW_MOCK_FALLBACK = mockFallbackAllowed();
 
 const DEMO_LOGS: AuditLog[] = [
   {
@@ -56,19 +59,25 @@ export default function AuditPage() {
       setError(null);
       setDemo(false);
     } catch (err) {
-      if (isUnavailable(err)) {
+      if (isUnavailable(err) && ALLOW_MOCK_FALLBACK) {
         setDemo(true);
         setLogs(DEMO_LOGS);
       } else if (err instanceof ApiError && err.status === 403) {
+        setDemo(false);
+        setLogs([]);
         setError({
           message: "需要团队负责人及以上角色才能查看审计日志。",
           requestId: err.requestId,
           forbidden: true,
         });
       } else if (err instanceof ApiError) {
+        setDemo(false);
+        setLogs([]);
         setError({ message: err.message, requestId: err.requestId });
       } else {
-        setError({ message: "加载审计日志失败" });
+        setDemo(false);
+        setLogs([]);
+        setError({ message: "加载审计日志失败，请重试" });
       }
     } finally {
       setLoading(false);

@@ -72,6 +72,7 @@ function serializeScimToken(row: ScimTokenRow) {
   return {
     id: row.id,
     label: row.label,
+    prefix: row.prefix,
     created_by: row.created_by,
     created_at: new Date(row.created_at).toISOString(),
     expires_at: row.expires_at ? new Date(row.expires_at).toISOString() : null,
@@ -83,11 +84,12 @@ function serializeGroupRoleMap(row: GroupRoleMapRow) {
   return { id: row.id, idp_group: row.idp_group, team_id: row.team_id, role: row.role };
 }
 
-function newScimToken(pepper: string): { plaintext: string; hash: string } {
+function newScimToken(pepper: string): { plaintext: string; hash: string; prefix: string } {
   const kid = b64url(Buffer.from(crypto.getRandomValues(new Uint8Array(6)))).slice(0, 8).toLowerCase();
   const secret = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const plaintext = `ocs_${kid}_${secret}`;
-  return { plaintext, hash: hashApiKey(pepper, plaintext) };
+  const prefix = `ocs_${kid}`;
+  const plaintext = `${prefix}_${secret}`;
+  return { plaintext, hash: hashApiKey(pepper, plaintext), prefix };
 }
 
 async function requireOrgRoute(ctx: AppContext, request: FastifyRequest, permission: string): Promise<Principal> {
@@ -297,6 +299,7 @@ export function registerIdentityAdminRoutes(app: FastifyInstance, ctx: AppContex
     const inserted = await insertScimToken(ctx, {
       orgId,
       tokenHash: created.hash,
+      prefix: created.prefix,
       label: body.label ?? null,
       createdBy: principal.userId,
       expiresAt: body.expires_at ? Date.parse(body.expires_at) : null,
@@ -315,6 +318,7 @@ export function registerIdentityAdminRoutes(app: FastifyInstance, ctx: AppContex
         id: inserted.id,
         org_id: orgId,
         label: body.label ?? null,
+        prefix: created.prefix,
         created_by: principal.userId,
         created_at: inserted.createdAt,
         expires_at: body.expires_at ? Date.parse(body.expires_at) : null,
@@ -342,6 +346,7 @@ export function registerIdentityAdminRoutes(app: FastifyInstance, ctx: AppContex
       orgId: params.orgId,
       previousId: existing.id,
       tokenHash: created.hash,
+      prefix: created.prefix,
       label: existing.label,
       createdBy: principal.userId,
       expiresAt: existing.expires_at,
@@ -360,6 +365,7 @@ export function registerIdentityAdminRoutes(app: FastifyInstance, ctx: AppContex
         id: inserted.id,
         org_id: params.orgId,
         label: existing.label,
+        prefix: created.prefix,
         created_by: principal.userId,
         created_at: inserted.createdAt,
         expires_at: existing.expires_at,

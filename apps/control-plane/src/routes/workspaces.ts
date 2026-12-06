@@ -6,23 +6,31 @@ import { z } from "zod";
 import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import { randomId } from "../lib/crypto";
-import { parseJson } from "../lib/http";
-import { ApiError, conflict, notFound } from "../lib/errors";
+import { ApiError, conflict, forbidden, notFound } from "../lib/errors";
 import { auditFromRequest } from "../services/audit";
 import {
+  cancelWorkspaceDestroy,
   createMockVirtualKey,
   ensureOwnedWorkspace,
   findWorkspace,
-  requireOwnedWorkspace,
+  findWorkspaceInOrg,
+  insertWorkspaceRow,
+  isWorkspaceTeamMember,
+  listWorkspacesForPrincipal,
+  resolveAttributedTeamId,
   serializeWorkspace,
+  requestWorkspaceDestroy,
+  serializeWorkspaceForRole,
   transition,
+  updateWorkspaceSettings,
   workspaceEvents,
   workspaceMaxReached,
   type CreateWorkspaceInput,
   type WorkspaceRow,
 } from "../services/workspaces";
 import { issueWorkspaceTicket } from "../services/tickets";
-import { hasPermission, requirePermission } from "../services/authz";
+import { requirePermission } from "../services/authz";
+import { canonicalRole } from "../lib/permissions";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
 const createWorkspaceSchema = z.object({
@@ -30,6 +38,7 @@ const createWorkspaceSchema = z.object({
   model_default: z.string().max(160).optional(),
   storage_size: z.string().max(16).optional(),
   template: z.string().max(64).optional(),
+  team_id: z.string().uuid().optional(),
 });
 
 const updateWorkspaceSchema = z.object({
@@ -47,25 +56,106 @@ function cooldownMs(ctx: AppContext): number {
   return ctx.env.DESTROY_COOLDOWN_MS ?? ctx.env.DESTROY_COOLDOWN_MIN * 60_000;
 }
 
+type WorkspaceAction = "read" | "read_content" | "edit" | "delete" | "lifecycle" | "access";
+
+const WORKSPACE_ACTION_PERMISSIONS: Record<
+  "read" | "read_content" | "edit" | "delete",
+  { owner: string; any: string }
+> = {
+  read: { owner: "workspace.read.self", any: "workspace.read.any" },
+  read_content: { owner: "workspace.read.self", any: "workspace.read.any" },
+  edit: { owner: "workspace.edit.self", any: "workspace.edit.any" },
+  delete: { owner: "workspace.delete.self", any: "workspace.delete.other" },
+};
+
+function denyWorkspaceAccess(
+  ctx: AppContext,
+  request: Parameters<typeof requireSession>[1],
+  principal: Principal,
+  workspaceId: string,
+  role: string,
+  reason: string,
+): never {
+  auditFromRequest(ctx, {
+    request,
+    principal,
+    action: "authz.denied",
+    resourceType: "workspace",
+    resourceId: workspaceId,
+    outcome: "denied",
+    detail: { role, reason },
+  });
+  throw forbidden(
+    reason === "auditor_metadata_only"
+      ? "auditors may only read workspace metadata"
+      : reason === "workspace_owner_required"
+        ? "workspace owner required"
+        : "workspace team membership required",
+    { reason },
+  );
+}
+
 /**
- * Workspace access = owner (self) OR an org-wide permission. Cross-tenant ids stay 404; a
- * same-tenant caller without the org-wide permission gets 403 with audit.
+ * Workspace access matrix:
+ *  - org_admin: tenant-wide, still gated by the endpoint permission.
+ *  - viewer/builder: own workspace only.
+ *  - team_admin/operator: own team (`team_members`) only, still gated by permission.
+ *  - auditor: metadata-only reads; content, mutations and access tickets are denied.
+ * Cross-tenant ids stay 404; same-tenant denials stay 403 and are audited.
  */
 async function requireWorkspaceAccess(
   ctx: AppContext,
   request: Parameters<typeof requireSession>[1],
   principal: Principal,
   workspaceId: string,
-  orgPermission: string,
+  action: WorkspaceAction,
 ): Promise<WorkspaceRow> {
-  const row = await ctx.dbPort.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ? AND org_id = ? AND deleted_at IS NULL", [
-    workspaceId,
-    principal.orgId,
-  ]);
+  const row = await findWorkspaceInOrg(ctx.dbPort, workspaceId, principal.orgId);
   if (!row) throw notFound("workspace not found", "workspace_not_found");
-  if (row.owner_user_id !== principal.userId) {
-    await requirePermission(ctx, request, principal, orgPermission, { type: "workspace", id: workspaceId });
+  const role = canonicalRole(principal.role) ?? "viewer";
+  const isOwner = row.owner_user_id === principal.userId;
+
+  // Auditors see organization-wide metadata, never workspace content.
+  if (role === "auditor") {
+    if (action === "read") return row;
+    denyWorkspaceAccess(ctx, request, principal, workspaceId, role, "auditor_metadata_only");
   }
+
+  let permission: string;
+  if (role === "org_admin") {
+    permission =
+      action === "read" || action === "read_content"
+        ? "workspace.read.any"
+        : action === "edit"
+          ? "workspace.edit.any"
+          : action === "delete"
+            ? "workspace.delete.other"
+            : "workspace.lifecycle";
+  } else if (action === "lifecycle" || action === "access") {
+    permission = action === "lifecycle" ? "workspace.lifecycle" : "workspace.access";
+    if (!isOwner) {
+      if (role === "viewer" || role === "builder") {
+        denyWorkspaceAccess(ctx, request, principal, workspaceId, role, "workspace_owner_required");
+      }
+      if (!(await isWorkspaceTeamMember(ctx.dbPort, row, principal.userId))) {
+        denyWorkspaceAccess(ctx, request, principal, workspaceId, role, "team_membership_required");
+      }
+    }
+  } else {
+    const map = WORKSPACE_ACTION_PERMISSIONS[action];
+    if (isOwner) {
+      permission = map.owner;
+    } else {
+      if (role === "viewer" || role === "builder") {
+        denyWorkspaceAccess(ctx, request, principal, workspaceId, role, "workspace_owner_required");
+      }
+      if (!(await isWorkspaceTeamMember(ctx.dbPort, row, principal.userId))) {
+        denyWorkspaceAccess(ctx, request, principal, workspaceId, role, "team_membership_required");
+      }
+      permission = map.any;
+    }
+  }
+  await requirePermission(ctx, request, principal, permission, { type: "workspace", id: workspaceId });
   return row;
 }
 
@@ -86,25 +176,26 @@ async function createWorkspace(
   }
   const now = Date.now();
   const id = randomId();
+  const attribution = await resolveAttributedTeamId(ctx.dbPort, {
+    orgId: principal.orgId,
+    userId: principal.userId,
+    requestedTeamId: input.team_id,
+  });
   const host = ctx.env.LOCAL_WORKSPACE_HOST || `w-${id.slice(0, 8)}.${ctx.env.WORKSPACE_HOST_SUFFIX}`;
-  const image = "registry.opencode.local/opencode-workspace";
-  const imageDigest = "sha256:dev-mock";
   try {
-    await ctx.dbPort.transaction(async (tx) => {
-      await tx.run(
-        `INSERT INTO workspaces (id, org_id, owner_user_id, display_name, slug, state, host, image, image_digest,
-          cpu_request, mem_request, pvc_size, config_revision, model_default, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'provisioning', ?, ?, ?, '4', '8Gi', ?, 1, ?, ?, ?)`,
-        [id, principal.orgId, principal.userId, input.display_name, id.slice(0, 8), host, image, imageDigest, input.storage_size ?? "20Gi", input.model_default ?? null, now, now],
-      );
-      await tx.run(
-        `INSERT INTO workspace_events (id, org_id, workspace_id, type, to_state, actor_type, actor_id, metadata, created_at)
-         VALUES (?, ?, ?, 'state_changed', 'provisioning', 'user', ?, '{}', ?)`,
-        [randomId(), principal.orgId, id, principal.userId, now],
-      );
+    await insertWorkspaceRow(ctx.dbPort, {
+      id,
+      orgId: principal.orgId,
+      ownerUserId: principal.userId,
+      teamId: attribution.teamId,
+      displayName: input.display_name,
+      host,
+      modelDefault: input.model_default,
+      storageSize: input.storage_size,
+      now,
     });
   } catch (error) {
-    // 并发 ensure/创建：唯一索引冲突时返回已存在的工作区，保证幂等。
+    // Concurrent ensure/create: return the existing row if a unique conflict wins.
     const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (existing) return existing;
     throw error;
@@ -126,13 +217,15 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       "query",
     );
     const states = query.state ? query.state.split(",").filter(Boolean) : [];
-    const canReadAny = await hasPermission(ctx, principal, "workspace.read.any");
-    const rows = (
-      canReadAny
-        ? await ctx.dbPort.all<WorkspaceRow>("SELECT * FROM workspaces WHERE org_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [principal.orgId])
-        : await ctx.dbPort.all<WorkspaceRow>("SELECT * FROM workspaces WHERE org_id = ? AND owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [principal.orgId, principal.userId])
-    ).filter((row) => states.length === 0 || states.includes(row.state));
-    return { items: rows.map((row) => serializeWorkspace(ctx.env, row)), next_cursor: null, request_id: currentRequestId(request) };
+    const role = canonicalRole(principal.role) ?? "viewer";
+    const rows = (await listWorkspacesForPrincipal(ctx.dbPort, principal)).filter(
+      (row) => states.length === 0 || states.includes(row.state),
+    );
+    return {
+      items: rows.map((row) => serializeWorkspaceForRole(ctx.env, row, role)),
+      next_cursor: null,
+      request_id: currentRequestId(request),
+    };
   });
 
   app.post("/api/v1/workspaces", async (request, reply) => {
@@ -148,7 +241,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       resourceType: "workspace",
       resourceId: row.id,
       outcome: "success",
-      detail: { display_name: row.display_name },
+      detail: { display_name: row.display_name, team_id: row.team_id },
     });
     return reply.code(202).send(serializeWorkspace(ctx.env, row));
   });
@@ -188,7 +281,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get("/api/v1/workspaces/:workspaceId", async (request) => {
     const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    return serializeWorkspace(ctx.env, await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.read.any"));
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "read");
+    return serializeWorkspaceForRole(ctx.env, workspace, canonicalRole(principal.role) ?? "viewer");
   });
 
   app.patch("/api/v1/workspaces/:workspaceId", async (request) => {
@@ -196,11 +290,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const body = parseInput(updateWorkspaceSchema, request.body ?? {});
-    await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.edit.any");
-    const now = Date.now();
-    await ctx.dbPort.run("UPDATE workspaces SET display_name = COALESCE(?, display_name), model_default = COALESCE(?, model_default), updated_at = ?, version = version + 1 WHERE id = ?", [body.display_name ?? null, body.model_default ?? null, now, params.workspaceId]);
-    const row = await findWorkspace(ctx.dbPort, params.workspaceId);
-    if (!row) throw notFound("workspace not found");
+    await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "edit");
+    const row = await updateWorkspaceSettings(ctx.dbPort, params.workspaceId, {
+      displayName: body.display_name,
+      modelDefault: body.model_default,
+    });
     return serializeWorkspace(ctx.env, row);
   });
 
@@ -208,7 +302,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.lifecycle");
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
     if (workspace.state === "stopped" || workspace.state === "error") {
       ctx.provisioner.start(workspace.id);
     } else if (workspace.state !== "starting" && workspace.state !== "ready" && workspace.state !== "idle") {
@@ -222,7 +316,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.lifecycle");
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
     if (workspace.state === "ready" || workspace.state === "idle") {
       ctx.provisioner.stop(workspace.id);
     } else if (workspace.state !== "stopping" && workspace.state !== "stopped") {
@@ -237,7 +331,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const body = parseInput(destroySchema, request.body ?? {});
-    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.delete.other");
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "delete");
     if (workspace.display_name !== body.confirm_name.trim()) {
       throw new ApiError({
         code: "validation_failed",
@@ -250,12 +344,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     }
     const now = Date.now();
     const scheduledAt = workspace.destroy_scheduled_at ?? now + cooldownMs(ctx);
-    await ctx.dbPort.run("UPDATE workspaces SET destroy_requested_at = COALESCE(destroy_requested_at, ?), destroy_scheduled_at = ?, updated_at = ?, version = version + 1 WHERE id = ?", [now, scheduledAt, now, workspace.id]);
-    await ctx.dbPort.run(
-      `INSERT INTO workspace_events (id, org_id, workspace_id, type, from_state, to_state, actor_type, actor_id, metadata, created_at)
-       VALUES (?, ?, ?, 'destroy_requested', ?, ?, 'user', ?, ?, ?)`,
-      [randomId(), workspace.org_id, workspace.id, workspace.state, workspace.state, principal.userId, JSON.stringify({ scheduled_at: scheduledAt }), now],
-    );
+    await requestWorkspaceDestroy(ctx.dbPort, workspace, principal.userId, scheduledAt, now);
     ctx.provisioner.destroy(workspace.id, scheduledAt);
     auditFromRequest(ctx, {
       request,
@@ -274,18 +363,12 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.lifecycle");
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
     if (workspace.destroy_scheduled_at === null || workspace.state === "deleting" || workspace.state === "deleted") {
       throw conflict("no active destroy request", "workspace_destroy_cooldown");
     }
     ctx.provisioner.cancelDestroy(workspace.id);
-    const now = Date.now();
-    await ctx.dbPort.run("UPDATE workspaces SET destroy_requested_at = NULL, destroy_scheduled_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?", [now, workspace.id]);
-    await ctx.dbPort.run(
-      `INSERT INTO workspace_events (id, org_id, workspace_id, type, actor_type, actor_id, metadata, created_at)
-       VALUES (?, ?, ?, 'destroy_canceled', 'user', ?, '{}', ?)`,
-      [randomId(), workspace.org_id, workspace.id, principal.userId, now],
-    );
+    await cancelWorkspaceDestroy(ctx.dbPort, workspace, principal.userId);
     auditFromRequest(ctx, {
       request,
       principal,
@@ -303,7 +386,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.access");
+    const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "access");
     if (workspace.state !== "ready" && workspace.state !== "idle") {
       throw conflict("workspace is not ready", "workspace_not_ready");
     }
@@ -331,11 +414,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   app.get("/api/v1/workspaces/:workspaceId/events", async (request) => {
     const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
-    await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "workspace.read.any");
+    await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "read_content");
     return { items: await workspaceEvents(ctx.dbPort, params.workspaceId), next_cursor: null };
   });
 
-  // MVP：显式确保有工作区但未调用 ensure 时返回 404（openapi `/workspaces/me`）
+  // MVP compatibility endpoint.
   app.get("/api/v1/workspaces/me", async (request) => {
     const principal = await requireSession(ctx, request);
     const workspace = await ensureOwnedWorkspace(ctx.dbPort, principal);

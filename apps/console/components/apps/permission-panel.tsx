@@ -64,7 +64,11 @@ export function PermissionPanel({
         const result =
           subjectType === "user"
             ? await api.listOrgMembers(orgId, query)
-            : await api.listOrgTeams(orgId, query);
+            : await api.listTeams().then((teams) => ({
+                items: teams.items
+                  .filter((team) => !query || `${team.name} ${team.slug}`.toLowerCase().includes(query.toLowerCase()))
+                  .map((team) => ({ id: team.id, name: team.name || team.slug, display_name: team.name, email: undefined as string | undefined })),
+              }));
         if (cancelled) return;
         const items = result.items as Array<{
           id: string;

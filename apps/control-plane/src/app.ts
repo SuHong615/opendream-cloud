@@ -221,6 +221,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "GET", path: "/api/v1/audit-logs" },
   { method: "GET", path: "/api/v1/usage" },
   { method: "GET", path: "/api/v1/billing/attribution" },
+  { method: "POST", path: "/api/v1/usage/ingest" },
   { method: "GET", path: "/api/v1/health" },
   { method: "GET", path: "/healthz" },
   { method: "GET", path: "/readyz" },

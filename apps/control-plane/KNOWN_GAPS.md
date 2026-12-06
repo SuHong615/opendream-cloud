@@ -27,7 +27,7 @@
 | M2-04 | OIDC 仍是 `authorization_code`（未加 PKCE/JWKS/end-session） | M2 只做域名映射/JIT/每租户 IdP 配置；G-01 的 PKCE/JWKS 仍开放 | M3/M5 补 PKCE + JWKS + 登出 |
 | M2-05 | `org_idp_configs.client_secret_ref` 复用现有 secret-box（`v1.*`）存储，不接外部 KMS | 与 `services/model-providers` 的加密口径一致；列名保持冻结 | KMS/secret manager 接线 |
 | M2-06 | SCIM 只实现 ServiceProviderConfig/Users/Groups 的 core 子集；无 bulk/sort/etag；group→role 以 team displayName 匹配 `group_role_map.idp_group` | 满足 P0 停用/组→团队/组→角色权威源；复杂过滤由 IdP 侧收敛 | 按 IdP 实测补 filter/etag |
-| M2-07 | `auditor` 不分配任何 `workspace.read.*`；工作区元数据也不可见 | 冻结口径“auditor 不能读工作区内容”；审计只读经 audit/usage 端点 | 如需元数据审计，单列 `workspace.metadata.read` |
+| M2-07 | `auditor` has no workspace mutation permissions; workspace content stays hidden while tenant-wide metadata is readable. | P0-M2.5 enforces metadata-only workspace lists/details and denies content/events/access tickets. | P1: add a dedicated `workspace.metadata.read` permission if product requires a first-class scope. |
 | M2-08 | M2 新端点（switch/teams/SCIM/domains/IdP/SCIM tokens）未写进 openapi 1.1；仅在 `REGISTERED_ROUTES` + 契约 allowlist + `*-impl-routes*.json` 登记 | 冻结期只做增量；OrgRole 枚举已做增量扩值 | arch 评审后升 openapi minor |
 | M2-09 | 登录拒绝（未知域名 / 未验证邮箱）在无租户上下文写 `audit_logs(org_id NULL)` | 用 `platform_audit_insert` 窄策略（仅 `app.org_id` 为空时允许 org NULL INSERT）；租户内拒绝仍走 tenant policy | 后续可改独立 security-events stream |
 | M2-10 | 角色降级/IdP 变更会吊销该租户内会话；M1 内存 `REVOKED` Set 已删除 | `sessions` 表是吊销权威；多副本即时生效 | 会话/限流 Redis 化仍属 G-05 |

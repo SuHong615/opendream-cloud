@@ -13,6 +13,7 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { ApiError, api, isUnavailable, relativeTime } from "@/lib/api";
+import { mockFallbackAllowed } from "@/lib/p0";
 import {
   mockModelProviders,
   mockProviderPresets,
@@ -24,6 +25,8 @@ import type {
   ProviderModel,
   ProviderTestResult,
 } from "@/lib/types";
+
+const ALLOW_MOCK_FALLBACK = mockFallbackAllowed();
 
 type FormState = {
   presetId: string;
@@ -257,9 +260,18 @@ export default function ModelsPage() {
     if (presetResult.status === "fulfilled") {
       setPresets(presetResult.value.items);
       setPresetsFallback(false);
-    } else {
+    } else if (ALLOW_MOCK_FALLBACK) {
       setPresets(mockProviderPresets);
       setPresetsFallback(true);
+    } else {
+      setPresets([]);
+      setPresetsFallback(false);
+      const err = presetResult.reason;
+      if (err instanceof ApiError && err.status !== 401) {
+        setError({ message: err.message, requestId: err.requestId });
+      } else if (!(err instanceof ApiError)) {
+        setError({ message: "加载模型预设失败，请重试" });
+      }
     }
 
     if (providerResult.status === "fulfilled") {
@@ -267,18 +279,23 @@ export default function ModelsPage() {
       setDemo(false);
     } else {
       const err = providerResult.reason;
-      if (isUnavailable(err) || (err instanceof ApiError && err.status === 404)) {
+      if ((isUnavailable(err) || (err instanceof ApiError && err.status === 404)) && ALLOW_MOCK_FALLBACK) {
         setDemo(true);
         setProviders(mockModelProviders);
       } else if (err instanceof ApiError && err.status === 403) {
+        setDemo(false);
         setReadonly(true);
         setProviders([]);
       } else if (err instanceof ApiError) {
+        setDemo(false);
+        setProviders([]);
         if (err.status !== 401) {
           setError({ message: err.message, requestId: err.requestId });
         }
       } else {
-        setError({ message: "加载模型供应商失败" });
+        setDemo(false);
+        setProviders([]);
+        setError({ message: "加载模型供应商失败，请重试" });
       }
     }
 

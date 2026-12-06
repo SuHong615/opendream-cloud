@@ -5,13 +5,19 @@ import type {
   AccessTicket,
   ApiErrorBody,
   ApiErrorEnvelope,
+  IdpConfig,
   Me,
   Model,
   ModelProvider,
   ModelProviderPreset,
   OpencodeConfigPreview,
+  OrgDomain,
   ProviderInput,
   ProviderTestResult,
+  ScimToken,
+  SwitchOrgResponse,
+  Team,
+  TeamMember,
   Workspace,
 } from "@/lib/types";
 import type {
@@ -152,7 +158,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body !== undefined && init.body !== null && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !path.startsWith("/api/v1/auth/")) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && path !== "/api/v1/auth/dev-login") {
     const csrf = await getCsrfToken();
     if (csrf) headers.set("x-csrf-token", csrf);
   }
@@ -218,6 +224,16 @@ export const api = {
 
   logout() {
     return request<void>(`${base}/auth/logout`, { method: "POST" });
+  },
+
+  switchOrg(orgId: string) {
+    return request<SwitchOrgResponse>(`${base}/auth/orgs/${orgId}/switch`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }).then((body) => {
+      setCsrf(body.csrf_token);
+      return body;
+    });
   },
 
   me() {
@@ -506,10 +522,119 @@ export const api = {
     }>(`${base}/orgs/${orgId}/members?q=${encodeURIComponent(q)}`);
   },
 
-  listOrgTeams(orgId: string, q = "") {
-    return request<{ items: { id: string; name: string }[] }>(
-      `${base}/orgs/${orgId}/teams?q=${encodeURIComponent(q)}`,
+  listTeams() {
+    return request<{ items: Team[]; next_cursor: string | null }>(`${base}/teams`);
+  },
+
+  createTeam(input: { name: string; slug?: string; description?: string }) {
+    return request<Team>(`${base}/teams`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateTeam(teamId: string, input: { name?: string; description?: string | null }) {
+    return request<Team>(`${base}/teams/${teamId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteTeam(teamId: string) {
+    return request<void>(`${base}/teams/${teamId}`, { method: "DELETE" });
+  },
+
+  listTeamMembers(teamId: string) {
+    return request<{ items: TeamMember[]; next_cursor: string | null }>(
+      `${base}/teams/${teamId}/members`,
     );
+  },
+
+  addTeamMember(teamId: string, input: { user_id?: string; email?: string; role?: string }) {
+    return request<TeamMember>(`${base}/teams/${teamId}/members`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  removeTeamMember(teamId: string, userId: string) {
+    return request<void>(`${base}/teams/${teamId}/members/${userId}`, {
+      method: "DELETE",
+    });
+  },
+
+  listScimTokens(orgId: string) {
+    return request<{ items: ScimToken[] }>(`${base}/orgs/${orgId}/scim-tokens`);
+  },
+
+  createScimToken(orgId: string, input: { label?: string; expires_at?: string }) {
+    return request<ScimToken>(`${base}/orgs/${orgId}/scim-tokens`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  rotateScimToken(orgId: string, tokenId: string) {
+    return request<ScimToken>(`${base}/orgs/${orgId}/scim-tokens/${tokenId}/rotate`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  revokeScimToken(orgId: string, tokenId: string) {
+    return request<void>(`${base}/orgs/${orgId}/scim-tokens/${tokenId}`, {
+      method: "DELETE",
+    });
+  },
+
+  listDomains(orgId: string) {
+    return request<{ items: OrgDomain[] }>(`${base}/orgs/${orgId}/domains`);
+  },
+
+  createDomain(orgId: string, domain: string) {
+    return request<OrgDomain>(`${base}/orgs/${orgId}/domains`, {
+      method: "POST",
+      body: JSON.stringify({ domain }),
+    });
+  },
+
+  verifyDomain(orgId: string, domainId: string, token: string) {
+    return request<OrgDomain>(`${base}/orgs/${orgId}/domains/${domainId}/verify`, {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  },
+
+  deleteDomain(orgId: string, domainId: string) {
+    return request<void>(`${base}/orgs/${orgId}/domains/${domainId}`, {
+      method: "DELETE",
+    });
+  },
+
+  getIdp(orgId: string) {
+    return request<{ idp: IdpConfig | null }>(`${base}/orgs/${orgId}/idp`);
+  },
+
+  updateIdp(
+    orgId: string,
+    input: {
+      issuer: string;
+      client_id: string;
+      client_secret?: string;
+      scopes?: string;
+      group_claim?: string;
+      jit_enabled?: boolean;
+      scim_only?: boolean;
+    },
+  ) {
+    return request<{ idp: IdpConfig | null }>(`${base}/orgs/${orgId}/idp`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteIdp(orgId: string) {
+    return request<void>(`${base}/orgs/${orgId}/idp`, { method: "DELETE" });
   },
 
   /** ---------------------------------------------------------- workflows */

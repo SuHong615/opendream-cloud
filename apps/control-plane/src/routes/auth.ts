@@ -7,13 +7,14 @@ import type { AppContext } from "../context";
 import { ApiError, badRequest, forbidden, unauthorized } from "../lib/errors";
 import { parseCookies } from "../lib/http";
 import { CSRF_HEADER, CSRF_COOKIE } from "../lib/constants";
-import { canonicalRole, type TenantRole } from "../lib/permissions";
+import { canonicalRole, TENANT_ROLES, type TenantRole } from "../lib/permissions";
 import {
   ensureDevIdentity,
   findMembership,
   findOrgSummary,
   findUserInOrg,
   listMembershipsWithOrgs,
+  orgEntitlements,
   parseSession,
 } from "../services/auth";
 import {
@@ -121,7 +122,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
       mode: ctx.env.OIDC_MOCK ? "mock" : "oidc",
       login_url: "/api/v1/auth/login",
     },
-    roles: ["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"],
+    roles: [...TENANT_ROLES],
   }));
 
   /**
@@ -317,6 +318,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     if (!active) throw unauthorized("No active organization");
     const activeRole = canonicalRole(active.role) ?? "viewer";
     const permissions = await permissionsForRole(ctx, activeRole, principal.orgId);
+    const entitlements = await orgEntitlements(ctx.dbPort, principal.orgId, principal.userId);
     const cookies = parseCookies(request.headers.cookie);
     const csrf = cookies[CSRF_COOKIE];
     if (csrf) reply.header(CSRF_HEADER, csrf);
@@ -333,10 +335,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
         slug: membership.slug,
         name: membership.name,
         role: roleOf(membership.role),
+        plan: membership.plan,
       })),
-      active_org: { id: active.org_id, slug: active.slug, name: active.name, role: activeRole },
+      active_org: { id: active.org_id, slug: active.slug, name: active.name, role: activeRole, plan: active.plan },
       permissions,
-      entitlements: { max_workspaces: 1, features: ["dev_login"] },
+      roles_allowed: [...TENANT_ROLES],
+      active_role: activeRole,
+      entitlements,
     });
   });
 

@@ -195,6 +195,19 @@ describe("M2 six-role permission matrix", () => {
     viewer = (await invite(admin, "viewer")).session;
   });
 
+  test("M2-ROLE-00 /me permissions exactly match the shared matrix for all six roles", async () => {
+    const { ROLE_PERMISSIONS } = await import("../src/lib/permissions");
+    const sessions = { org_admin: admin, team_admin: teamAdmin, builder, operator, viewer, auditor };
+    for (const [role, session] of Object.entries(sessions)) {
+      const response = await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie: session.cookie } });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as { permissions: string[]; active_role: string; roles_allowed: string[] };
+      expect(body.active_role).toBe(role);
+      expect(body.roles_allowed).toEqual(["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]);
+      expect([...body.permissions].sort()).toEqual([...ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS]].sort());
+    }
+  });
+
   test("M2-ROLE-01 builder may edit prompts but cannot publish or touch credentials", async () => {
     const prompt = await app.inject({
       method: "POST",
@@ -279,7 +292,7 @@ describe("M2 six-role permission matrix", () => {
     expect(credential.statusCode).toBe(403);
   });
 
-  test("M2-ROLE-04 auditor can read audit but never workspace content", async () => {
+  test("M2-ROLE-04 auditor can read audit and workspace metadata only", async () => {
     const workspace = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",
@@ -289,7 +302,11 @@ describe("M2 six-role permission matrix", () => {
     expect([200, 202]).toContain(workspace.statusCode);
     const workspaceId = (workspace.json() as { id: string }).id;
     const get = await app.inject({ method: "GET", url: `/api/v1/workspaces/${workspaceId}`, headers: { cookie: auditor.cookie } });
-    expect(get.statusCode).toBe(403);
+    expect(get.statusCode).toBe(200);
+    const metadata = get.json() as { host?: string; url?: string; resources?: unknown };
+    expect(metadata.host).toBeUndefined();
+    expect(metadata.url).toBeUndefined();
+    expect(metadata.resources).toBeUndefined();
     const audit = await app.inject({ method: "GET", url: "/api/v1/audit-logs", headers: { cookie: auditor.cookie } });
     expect(audit.statusCode).toBe(200);
     const usage = await app.inject({ method: "GET", url: "/api/v1/usage", headers: { cookie: auditor.cookie } });

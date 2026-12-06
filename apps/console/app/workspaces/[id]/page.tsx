@@ -10,7 +10,10 @@ import { AppShell } from "@/components/app-shell";
 import { Banner, Button, ErrorState, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, isUnavailable, relativeTime } from "@/lib/api";
 import { mockWorkspace } from "@/lib/mock";
+import { mockFallbackAllowed } from "@/lib/p0";
 import type { Workspace } from "@/lib/types";
+
+const ALLOW_MOCK_FALLBACK = mockFallbackAllowed();
 
 function DetailInner() {
   const params = useParams<{ id: string }>();
@@ -40,15 +43,19 @@ function DetailInner() {
         timer.current = setTimeout(load, 3000);
       }
     } catch (err) {
-      if (isUnavailable(err)) {
+      if (isUnavailable(err) && ALLOW_MOCK_FALLBACK) {
         setDemo(true);
         setWs({ ...mockWorkspace, id });
         setError(null);
       } else if (err instanceof ApiError) {
         if (err.status === 401) return;
+        setDemo(false);
+        setWs(null);
         setError({ message: err.message, requestId: err.requestId });
       } else {
-        setError({ message: "加载工作区详情失败" });
+        setDemo(false);
+        setWs(null);
+        setError({ message: "加载工作区详情失败，请重试" });
       }
     } finally {
       setLoading(false);
