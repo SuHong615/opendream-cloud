@@ -7,6 +7,8 @@ metadata:
   namespace: opencode-system
 type: Opaque
 stringData:
+  DATABASE_URL: "postgresql://opencode_app:change-me@postgres:5432/opencode"
+  DATABASE_MIGRATION_URL: "postgresql://opencode_platform:change-me@postgres:5432/opencode"
   SESSION_SECRET: "ack-demo-session-secret-please-change"
   APIKEY_PEPPER: "ack-demo-apikey-pepper-please-change"
   TICKET_SECRET: "ack-demo-ticket-secret-please-change"
@@ -44,18 +46,14 @@ spec:
               bun src/db/migrate.ts || true
               exec bun src/server.ts
           env:
-            - { name: NODE_ENV, value: development }
+            - { name: NODE_ENV, value: production }
             - { name: HOST, value: "0.0.0.0" }
             - { name: PORT, value: "4000" }
-            - { name: DATABASE_PATH, value: /data/control-plane.sqlite }
-            - { name: ALLOW_DEV_LOGIN, value: "1" }
-            - { name: SEED_DEV, value: "1" }
-            - name: SESSION_SECRET
-              valueFrom: { secretKeyRef: { name: control-plane-env, key: SESSION_SECRET } }
-            - name: APIKEY_PEPPER
-              valueFrom: { secretKeyRef: { name: control-plane-env, key: APIKEY_PEPPER } }
-            - name: TICKET_SECRET
-              valueFrom: { secretKeyRef: { name: control-plane-env, key: TICKET_SECRET } }
+            - { name: ALLOW_DEV_LOGIN, value: "0" }
+            - { name: OIDC_MOCK, value: "0" }
+            - { name: SEED_DEV, value: "0" }
+          envFrom:
+            - secretRef: { name: control-plane-env }
           ports:
             - { containerPort: 4000, name: http }
           readinessProbe:

@@ -28,6 +28,23 @@ helmfile -f deploy/onprem/helmfile.yaml sync
 
 `helmfile.yaml` 中 chart 版本需按企业镜像仓库固定；离线环境先把 chart 与镜像同步到 Harbor。
 
+### Control-plane 数据库角色
+
+`control-plane-env` Secret 必须分别提供请求面与迁移/平台连接，禁止把 superuser 连接交给应用：
+
+```bash
+kubectl -n opendream-control create secret generic control-plane-env \
+  --from-literal=DATABASE_URL='postgresql://opencode_app:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream' \
+  --from-literal=DATABASE_MIGRATION_URL='postgresql://opencode_platform:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream' \
+  --from-literal=DATABASE_PLATFORM_URL='postgresql://opencode_platform:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream'
+```
+
+- `opencode_app`：`LOGIN NOBYPASSRLS`，仅供 control-plane 请求面使用；
+- `opencode_platform`：`LOGIN BYPASSRLS`，仅供迁移、回填与 outbox publisher 使用；
+- `postgres` / `opencode` / `test` 等 superuser 不得出现在 `DATABASE_URL` 中。
+
+`bun run validate:deploy` 会校验仓库内可解析的连接串，并要求 on-prem manifest 声明 `opendream.cloud/database-role: opencode_app`。外部 Secret 的实际内容仍需在部署流水线中用数据库角色检查步骤验证。
+
 ## HA 基线
 
 - 控制面/门户/MCP Gateway：≥3 副本，PDB minAvailable=2，反亲和 + topology spread；

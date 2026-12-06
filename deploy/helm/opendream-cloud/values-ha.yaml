@@ -1,7 +1,13 @@
 # HA overlay for deploy/helm/opendream-cloud
 # 需要 chart 支持 replicas/PDB；未支持时作为目标值参考。
+global:
+  environment: production
 controlPlane:
   replicaCount: 3
+  databaseRole: opencode_app
+  env:
+    ALLOW_DEV_LOGIN: "0"
+    OIDC_MOCK: "0"
 operator:
   replicaCount: 2
   leaderElection: true

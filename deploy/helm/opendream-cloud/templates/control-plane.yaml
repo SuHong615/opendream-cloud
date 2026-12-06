@@ -4,6 +4,8 @@ kind: Deployment
 metadata:
   name: control-plane
   namespace: {{ .Values.namespace.control }}
+  annotations:
+    opendream.cloud/database-role: {{ .Values.controlPlane.databaseRole | quote }}
   labels:
     {{- include "opendream-cloud.labels" . | nindent 4 }}
     app.kubernetes.io/name: control-plane
@@ -33,7 +35,7 @@ spec:
             - { name: http, containerPort: {{ .Values.controlPlane.port }} }
           env:
             - { name: CONTROL_PLANE_PORT, value: {{ .Values.controlPlane.port | quote }} }
-            - { name: NODE_ENV, value: {{ .Values.global.environment | quote }} }
+            - { name: NODE_ENV, value: {{ include "opendream-cloud.nodeEnv" . | quote }} }
             {{- range $k, $v := .Values.controlPlane.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}

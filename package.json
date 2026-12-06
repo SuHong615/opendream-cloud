@@ -23,10 +23,11 @@
                     "test:all":  "bun run scripts/test.ts --all",
                     "test:watch":  "bun run scripts/test.ts --watch",
                     "build":  "bun run scripts/build.ts",
-                    "lint":  "tsc --noEmit -p tsconfig.json \u0026\u0026 bun run scripts/validate-manifests.mjs \u0026\u0026 bun run check:ports \u0026\u0026 bun run validate:workflow",
+                    "lint":  "tsc --noEmit -p tsconfig.json \u0026\u0026 bun run scripts/validate-manifests.mjs \u0026\u0026 bun run validate:deploy \u0026\u0026 bun run check:ports \u0026\u0026 bun run validate:workflow",
                     "typecheck":  "tsc --noEmit -p tsconfig.json",
                     "validate:manifests":  "bun run scripts/validate-manifests.mjs",
                     "check:ports":  "bun run scripts/verify/check-port-4200.mjs",
+                    "validate:deploy":  "bun run scripts/validate-deploy-config.mjs",
                     "validate:workflow":  "bun run --cwd packages/schema validate",
                     "clean":  "bun run scripts/clean.ts",
                     "check:license":  "bun run scripts/check-license.mjs"
