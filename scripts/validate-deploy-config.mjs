@@ -22,6 +22,7 @@ const REQUIRED_FILES = [
   "deploy/ack/control-plane-incluster.yaml",
   "deploy/kind/30-data-plane.yaml",
   "deploy/helm/opendream-cloud/values.yaml",
+  "deploy/helm/opendream-cloud/values-dev.yaml",
   "deploy/helm/opendream-cloud/values-ha.yaml",
   "deploy/helm/opendream-cloud/templates/control-plane.yaml",
   "deploy/helm/opendream-cloud/templates/_helpers.tpl",
@@ -302,6 +303,14 @@ function validateEnvPolicy(source, env, options = {}) {
   validateDatabaseEnv(source, env, options);
 }
 
+function requireHelmAuthFlag(source, env, key, expected) {
+  const actual = unquote(env[key]);
+  if (actual !== expected) {
+    const policy = expected === "1" ? "enabled only by values-dev.yaml" : "disabled outside values-dev.yaml";
+    fail(source, `${key} must be "${expected}" (${policy}; found ${actual || "missing"})`);
+  }
+}
+
 function validateDirectSecrets(source, directEnv, localDevelopment = false) {
   if (localDevelopment) return;
   for (const key of SENSITIVE_KEYS) {
@@ -375,20 +384,25 @@ function nodeEnvMapping(helperText, environment) {
 
 function validateHelm() {
   const valuesFile = "deploy/helm/opendream-cloud/values.yaml";
+  const devFile = "deploy/helm/opendream-cloud/values-dev.yaml";
   const overlayFile = "deploy/helm/opendream-cloud/values-ha.yaml";
   const templateFile = "deploy/helm/opendream-cloud/templates/control-plane.yaml";
   const helperFile = "deploy/helm/opendream-cloud/templates/_helpers.tpl";
   const values = read(valuesFile);
+  const dev = read(devFile);
   const overlay = read(overlayFile);
   const template = read(templateFile);
   const helper = read(helperFile);
-  if ([values, overlay, template, helper].some((value) => value === undefined)) return;
+  if ([values, dev, overlay, template, helper].some((value) => value === undefined)) return;
 
   const baseEnvironment = yamlPathScalar(values, ["global", "environment"]);
+  const devEnvironment = yamlPathScalar(dev, ["global", "environment"]);
   const overlayEnvironment = yamlPathScalar(overlay, ["global", "environment"]);
   const baseEnv = yamlPathMap(values, ["controlPlane", "env"]);
+  const devEnv = yamlPathMap(dev, ["controlPlane", "env"]);
   const overlayEnv = yamlPathMap(overlay, ["controlPlane", "env"]);
 
+  if (devEnvironment !== "dev") fail(devFile, "values-dev.yaml must explicitly set global.environment: dev");
   if (overlayEnvironment !== "production") fail(overlayFile, "values-ha.yaml must explicitly set global.environment: production");
   if (!/include\s+"opendream-cloud\.nodeEnv"/.test(template)) {
     fail(templateFile, "NODE_ENV must render through the opendream-cloud.nodeEnv helper");
@@ -401,13 +415,49 @@ function validateHelm() {
   if (nodeEnvMapping(helper, "staging") !== "staging") fail(helperFile, "nodeEnv helper must preserve staging");
   if (nodeEnvMapping(helper, "production") !== "production") fail(helperFile, "nodeEnv helper must preserve production");
 
+  if (!/include\s+"opendream-cloud\.validateAuthOverlay"/.test(template)) {
+    fail(templateFile, "control-plane template must invoke the validateAuthOverlay guard");
+  }
+  if (!/define\s+"opendream-cloud\.validateAuthOverlay"/.test(helper)) {
+    fail(helperFile, "missing validateAuthOverlay helper");
+  }
+  if (!/\bfail\b/.test(helper) || !/ALLOW_DEV_LOGIN/.test(helper) || !/OIDC_MOCK/.test(helper) || !/ne \$environment "dev"/.test(helper)) {
+    fail(helperFile, "validateAuthOverlay must fail when dev auth flags are enabled outside global.environment=dev");
+  }
+
+  requireHelmAuthFlag(valuesFile, baseEnv, "ALLOW_DEV_LOGIN", "0");
+  requireHelmAuthFlag(valuesFile, baseEnv, "OIDC_MOCK", "0");
+  requireHelmAuthFlag(overlayFile, overlayEnv, "ALLOW_DEV_LOGIN", "0");
+  requireHelmAuthFlag(overlayFile, overlayEnv, "OIDC_MOCK", "0");
+  requireHelmAuthFlag(devFile, devEnv, "ALLOW_DEV_LOGIN", "1");
+  requireHelmAuthFlag(devFile, devEnv, "OIDC_MOCK", "1");
+
+  const helmDir = join(ROOT, "deploy/helm/opendream-cloud");
+  const helmValueFiles = readdirSync(helmDir)
+    .filter((name) => /^values(?:-[A-Za-z0-9_.-]+)?\.ya?ml$/.test(name))
+    .map((name) => join(helmDir, name));
+  for (const file of helmValueFiles) {
+    const source = rel(file);
+    if (source === devFile) continue;
+    const env = yamlPathMap(readFileSync(file, "utf8"), ["controlPlane", "env"]);
+    for (const key of ["ALLOW_DEV_LOGIN", "OIDC_MOCK"]) {
+      if (isEnabled(env[key])) fail(source, `${key}=1 is only allowed in ${devFile}`);
+    }
+  }
+
   const baseRenderedEnv = { ...baseEnv, NODE_ENV: nodeEnvMapping(helper, baseEnvironment ?? "development") };
+  const devRenderedEnv = {
+    ...baseEnv,
+    ...devEnv,
+    NODE_ENV: nodeEnvMapping(helper, devEnvironment ?? baseEnvironment ?? "development"),
+  };
   const haRenderedEnv = {
     ...baseEnv,
     ...overlayEnv,
     NODE_ENV: nodeEnvMapping(helper, overlayEnvironment ?? baseEnvironment ?? "development"),
   };
   validateEnvPolicy(valuesFile, baseRenderedEnv, { roleHint: yamlPathScalar(values, ["controlPlane", "databaseRole"]) });
+  validateEnvPolicy(devFile, devRenderedEnv, { roleHint: yamlPathScalar(dev, ["controlPlane", "databaseRole"]) ?? yamlPathScalar(values, ["controlPlane", "databaseRole"]) });
   validateEnvPolicy(overlayFile, haRenderedEnv, { roleHint: yamlPathScalar(overlay, ["controlPlane", "databaseRole"]) ?? yamlPathScalar(values, ["controlPlane", "databaseRole"]) });
   if (!/opendream\.cloud\/database-role:\s*\{\{\s*\.Values\.controlPlane\.databaseRole/.test(template)) {
     fail(templateFile, "control-plane Deployment must expose .Values.controlPlane.databaseRole as an annotation");
@@ -498,4 +548,4 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }
-console.log("[validate-deploy] PASS: all discovered control-plane deployment paths satisfy environment, dev-login, OIDC mock, and database-role gates.");
+console.log("[validate-deploy] PASS: all discovered control-plane deployment paths satisfy environment, dev-login overlay, OIDC mock, and database-role gates.");
