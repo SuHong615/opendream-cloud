@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, ensureReady, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
+import { devLogin, ensureReady, grantWorkspaceEntitlement, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 import { verifyAndConsumeWorkspaceTicket } from "../src/services/tickets";
 import { signTicket } from "../src/lib/crypto";
 
@@ -22,6 +22,7 @@ afterAll(async () => {
 const email = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`;
 
 async function readyWorkspace(session: AuthSession): Promise<string> {
+  await grantWorkspaceEntitlement(harness.ctx, session);
   const response = await app.inject({ method: "POST", url: "/api/v1/workspaces/me/ensure", headers: headers(session) });
   const body = response.json() as { id: string };
   await ensureReady(app, session, body.id);
@@ -79,6 +80,7 @@ describe("access ticket", () => {
 
   test("TICKET-05 工作区未 ready 时签发返回 409 workspace_not_ready", async () => {
     const session = await devLogin(app, email("t5"));
+    await grantWorkspaceEntitlement(harness.ctx, session);
     const created = await app.inject({ method: "POST", url: "/api/v1/workspaces/me/ensure", headers: headers(session) });
     const workspaceId = (created.json() as { id: string }).id;
     const response = await issue(session, workspaceId);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
 import type { Principal } from "../types";
@@ -29,6 +29,7 @@ import {
   type WorkspaceRow,
 } from "../services/workspaces";
 import { issueWorkspaceTicket } from "../services/tickets";
+import { hasActiveWorkspaceEntitlement } from "../repositories/workspace-entitlements";
 import { requirePermission } from "../services/authz";
 import { canonicalRole } from "../lib/permissions";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
@@ -54,6 +55,37 @@ const destroySchema = z.object({
 
 function cooldownMs(ctx: AppContext): number {
   return ctx.env.DESTROY_COOLDOWN_MS ?? ctx.env.DESTROY_COOLDOWN_MIN * 60_000;
+}
+
+/**
+ * P0-M4a gate: personal workspace creation and start require an active entitlement for the
+ * workspace's attributed team. Reading and stopping an existing workspace remain available after
+ * revocation; M4b owns strict data-plane isolation.
+ */
+async function requireActiveWorkspaceEntitlement(
+  ctx: AppContext,
+  request: FastifyRequest,
+  principal: Principal,
+  teamId: string | null,
+): Promise<void> {
+  if (teamId && (await hasActiveWorkspaceEntitlement(ctx.dbPort, principal.orgId, principal.userId, teamId))) {
+    return;
+  }
+  auditFromRequest(ctx, {
+    request,
+    principal,
+    action: "authz.denied",
+    resourceType: "workspace_entitlement",
+    resourceId: null,
+    outcome: "denied",
+    detail: { reason: "entitlement_required", team_id: teamId, role: principal.role },
+  });
+  throw new ApiError({
+    code: "forbidden",
+    reason: "entitlement_required",
+    message: "an active workspace entitlement is required; apply for one first",
+    details: { apply_endpoint: "/api/v1/workspace-entitlements" },
+  });
 }
 
 type WorkspaceAction = "read" | "read_content" | "edit" | "delete" | "lifecycle" | "access";
@@ -161,10 +193,19 @@ async function requireWorkspaceAccess(
 
 async function createWorkspace(
   ctx: AppContext,
+  request: FastifyRequest,
   principal: Principal,
   input: CreateWorkspaceInput,
   options: { idempotent?: boolean } = {},
 ): Promise<WorkspaceRow> {
+  const attribution = await resolveAttributedTeamId(ctx.dbPort, {
+    orgId: principal.orgId,
+    userId: principal.userId,
+    requestedTeamId: input.team_id,
+  });
+  // Entitlement and quota are independent gates. Check entitlement first so an employee who
+  // has no grant receives the actionable apply path even when the tenant workspace cap is full.
+  await requireActiveWorkspaceEntitlement(ctx, request, principal, attribution.teamId);
   if (await workspaceMaxReached(ctx.dbPort, principal)) {
     // Concurrent ensure/creation: the winner's row appears between the caller's pre-check and
     // this insert. `ensure` returns it (idempotent); an explicit create still reports quota.
@@ -176,11 +217,6 @@ async function createWorkspace(
   }
   const now = Date.now();
   const id = randomId();
-  const attribution = await resolveAttributedTeamId(ctx.dbPort, {
-    orgId: principal.orgId,
-    userId: principal.userId,
-    requestedTeamId: input.team_id,
-  });
   const host = ctx.env.LOCAL_WORKSPACE_HOST || `w-${id.slice(0, 8)}.${ctx.env.WORKSPACE_HOST_SUFFIX}`;
   try {
     await insertWorkspaceRow(ctx.dbPort, {
@@ -233,7 +269,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     requireCsrf(request, principal);
     await requirePermission(ctx, request, principal, "workspace.create", { type: "workspace" });
     const body = parseInput(createWorkspaceSchema, request.body ?? {});
-    const row = await createWorkspace(ctx, principal, body);
+    const row = await createWorkspace(ctx, request, principal, body);
     auditFromRequest(ctx, {
       request,
       principal,
@@ -252,7 +288,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     await requirePermission(ctx, request, principal, "workspace.create", { type: "workspace" });
     const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (!existing) {
-      const row = await createWorkspace(ctx, principal, { display_name: "我的工作区" }, { idempotent: true });
+      const row = await createWorkspace(ctx, request, principal, { display_name: "我的工作区" }, { idempotent: true });
       auditFromRequest(ctx, {
         request,
         principal,
@@ -265,6 +301,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
     if (existing.state === "stopped") {
+      await requireActiveWorkspaceEntitlement(ctx, request, principal, existing.team_id);
       ctx.provisioner.start(existing.id);
       const row = await findWorkspace(ctx.dbPort, existing.id) ?? existing;
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
@@ -303,6 +340,9 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
+    // Every start attempt is gated, including an idempotent start of an already-running
+    // workspace: revocation must immediately close this launch/ensure path while GET and stop stay open.
+    await requireActiveWorkspaceEntitlement(ctx, request, principal, workspace.team_id);
     if (workspace.state === "stopped" || workspace.state === "error") {
       ctx.provisioner.start(workspace.id);
     } else if (workspace.state !== "starting" && workspace.state !== "ready" && workspace.state !== "idle") {

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { REGISTERED_ROUTES } from "../src/app";
 import { API_ERROR_CODES } from "../src/lib/constants";
-import { devLogin, setupHarness, type TestHarness } from "./helpers/app";
+import { devLogin, grantWorkspaceEntitlement, setupHarness, type TestHarness } from "./helpers/app";
 
 let harness: TestHarness;
 let app: FastifyInstance;
@@ -109,6 +109,13 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/internal/capabilities/changes",
   "/internal/capabilities/{capabilityId}/versions/{version}",
   "/api/v1/billing/attribution",
+  // P0-M4a workspace entitlements (openapi increment / allowlist)
+  "/api/v1/workspace-entitlements",
+  "/api/v1/workspace-entitlements/me",
+  "/api/v1/workspace-entitlements/{id}",
+  "/api/v1/workspace-entitlements/{id}/approve",
+  "/api/v1/workspace-entitlements/{id}/reject",
+  "/api/v1/workspace-entitlements/{id}/revoke",
 ]);
 
 function toOpenApiPath(path: string): string {
@@ -165,6 +172,7 @@ describe("契约", () => {
   test("CONTRACT-05 跨租户资源 404（不返回 403）", async () => {
     const alice = await devLogin(app, `contract-a-${crypto.randomUUID().slice(0, 6)}@example.com`);
     const bob = await devLogin(app, `contract-b-${crypto.randomUUID().slice(0, 6)}@example.com`);
+    await grantWorkspaceEntitlement(harness.ctx, alice);
     const created = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces/me/ensure",

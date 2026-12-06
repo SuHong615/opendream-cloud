@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
+import { devLogin, grantWorkspaceEntitlement, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 
 /**
  * Two-tenant adversarial matrix for the routes migrated in P0-M1.
@@ -40,6 +40,7 @@ beforeAll(async () => {
   expect(keyResponse.statusCode).toBe(201);
   ids.apiKey = (keyResponse.json() as { id: string }).id;
 
+  await grantWorkspaceEntitlement(harness.ctx, tenantA);
   const workspaceResponse = await app.inject({
     method: "POST",
     url: "/api/v1/workspaces",

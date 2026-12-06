@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
+import { devLogin, grantWorkspaceEntitlement, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 import { insertWorkspaceRow } from "../src/services/workspaces";
 import { ROLE_PERMISSIONS, TENANT_ROLES } from "../src/lib/permissions";
 
@@ -292,6 +292,7 @@ describe("P0-M2.5 Team ACL", () => {
 describe("P0-M2.5 workspace team attribution", () => {
   test("create writes explicit/default team_id, rejects nonmember team, and has no unattributed creations", async () => {
     const explicitCreator = (await invite(admin, "builder")).session;
+    await grantWorkspaceEntitlement(harness.ctx, explicitCreator);
     const explicit = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",
@@ -303,6 +304,7 @@ describe("P0-M2.5 workspace team attribution", () => {
     const explicitId = (explicit.json() as { id: string }).id;
 
     const defaultCreator = (await invite(admin, "builder")).session;
+    await grantWorkspaceEntitlement(harness.ctx, defaultCreator);
     const defaulted = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",

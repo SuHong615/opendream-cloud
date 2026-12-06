@@ -56,6 +56,7 @@ export const ERROR_REASONS = [
   "workspace_destroy_cooldown",
   "ticket_reused",
   "tenant_context_missing",
+  "entitlement_required",
 ] as const;
 
 export type ErrorReason = (typeof ERROR_REASONS)[number];

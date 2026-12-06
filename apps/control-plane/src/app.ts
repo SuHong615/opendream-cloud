@@ -14,6 +14,7 @@ import { seedDev } from "./db/seed";
 import { MockProvisioner } from "./provisioner/mock";
 import type { Provisioner } from "./provisioner/types";
 import { mockHookTransition, registerWorkspaceRoutes } from "./routes/workspaces";
+import { registerWorkspaceEntitlementRoutes } from "./routes/workspace-entitlements";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerIdentityAdminRoutes } from "./routes/identity";
 import { registerScimRoutes } from "./routes/scim";
@@ -208,6 +209,14 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/model-policies/:policyId/preview" },
   { method: "GET", path: "/api/v1/workspaces" },
   { method: "POST", path: "/api/v1/workspaces" },
+  { method: "GET", path: "/api/v1/workspace-entitlements" },
+  { method: "POST", path: "/api/v1/workspace-entitlements" },
+  { method: "GET", path: "/api/v1/workspace-entitlements/me" },
+  { method: "POST", path: "/api/v1/workspace-entitlements/:id/approve" },
+  { method: "POST", path: "/api/v1/workspace-entitlements/:id/reject" },
+  { method: "POST", path: "/api/v1/workspace-entitlements/:id/revoke" },
+  { method: "DELETE", path: "/api/v1/workspace-entitlements/:id" },
+  { method: "PATCH", path: "/api/v1/workspace-entitlements/:id" },
   { method: "GET", path: "/api/v1/workspaces/me" },
   { method: "POST", path: "/api/v1/workspaces/me/ensure" },
   { method: "GET", path: "/api/v1/workspaces/:workspaceId" },
@@ -409,6 +418,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerCredentialRoutes(app, ctx);
   registerOutboxRoutes(app, ctx);
   registerEvalRoutes(app, ctx);
+  registerWorkspaceEntitlementRoutes(app, ctx);
   registerWorkspaceRoutes(app, ctx);
   registerAuditRoutes(app, ctx);
   registerUsageRoutes(app, ctx);

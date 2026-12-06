@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
+import { devLogin, grantWorkspaceEntitlement, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 
 /**
  * P0-M2 enterprise identity & authorization acceptance suite.
@@ -193,6 +193,7 @@ describe("M2 six-role permission matrix", () => {
     teamAdmin = (await invite(admin, "team_admin")).session;
     auditor = (await invite(admin, "auditor")).session;
     viewer = (await invite(admin, "viewer")).session;
+    await grantWorkspaceEntitlement(harness.ctx, admin);
   });
 
   test("M2-ROLE-00 /me permissions exactly match the shared matrix for all six roles", async () => {
