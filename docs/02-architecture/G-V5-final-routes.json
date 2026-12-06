@@ -1160,6 +1160,38 @@
     "path": "/api/v1/teams/{x}/members/{x}"
   },
   {
+    "method": "DELETE",
+    "path": "/api/v1/workspace-entitlements/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/workspace-entitlements"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/workspace-entitlements/me"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/workspace-entitlements/{x}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/reject"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/revoke"
+  },
+  {
     "method": "GET",
     "path": "/scim/v2/ServiceProviderConfig"
   },

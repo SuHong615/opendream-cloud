@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, ensureReady, headers, setupHarness, type TestHarness } from "./helpers/app";
+import { devLogin, ensureReady, grantWorkspaceEntitlement, headers, setupHarness, type TestHarness } from "./helpers/app";
 import { randomId } from "../src/lib/crypto";
 
 let harness: TestHarness;
@@ -30,6 +30,7 @@ describe("审计与用量", () => {
       payload: { name: "audited-key" },
     });
     const plaintext = (key.json() as { plaintext: string }).plaintext;
+    await grantWorkspaceEntitlement(harness.ctx, session);
     const ensure = await app.inject({ method: "POST", url: "/api/v1/workspaces/me/ensure", headers: headers(session) });
     const workspaceId = (ensure.json() as { id: string }).id;
     await ensureReady(app, session, workspaceId);

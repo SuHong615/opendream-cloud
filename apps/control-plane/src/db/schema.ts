@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
+import { sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /**
@@ -101,6 +102,33 @@ export const workspaces = sqliteTable(
     uniqueIndex("uq_ws_owner_alive").on(table.orgId, table.ownerUserId),
     index("idx_ws_owner_state").on(table.ownerUserId, table.state),
     index("idx_ws_org_state").on(table.orgId, table.state),
+  ],
+);
+
+/** P0-M4a user-scoped workspace entitlement; revoked rows are retained as approval history. */
+export const workspaceEntitlements = sqliteTable(
+  "workspace_entitlements",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull(),
+    userId: text("user_id").notNull(),
+    teamId: text("team_id").notNull(),
+    state: text("state").notNull(),
+    alwaysOn: integer("always_on").notNull().default(0),
+    requestedAt: integer("requested_at"),
+    decidedAt: integer("decided_at"),
+    decidedBy: text("decided_by"),
+    revokedAt: integer("revoked_at"),
+    revokeReason: text("revoke_reason"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_workspace_entitlements_active_user")
+      .on(table.orgId, table.userId)
+      .where(sql`state <> 'revoked'`),
+    index("idx_workspace_entitlements_org_state").on(table.orgId, table.state),
+    index("idx_workspace_entitlements_org_team_state").on(table.orgId, table.teamId, table.state),
   ],
 );
 

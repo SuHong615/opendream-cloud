@@ -108,3 +108,12 @@
 - Role backfill: legacy owner/admin/member/viewer aliases normalize to org_admin/org_admin/builder/viewer. Backfills for memberships and usage_records.team_id are idempotent and safe to re-run; legacy values stay readable for one release.
 - Risks: capability_versions RLS depends on FORCE RLS plus the dynamic drift gate, so any new table must be added to the postgres-schema test key list. Grant mutations rely on listAdminTeamIds membership checks, so team membership changes must be audited. Model provider team bindings are limited to the tables added in M3; P1 provider ownership is still open.
 - M4 prerequisites: real usage ingest and reconciliation, capability publish -> satellite propagation observability, provider key rotation, and audit hash chaining (G-11) before enterprise sign-off.
+
+
+## 5. P0-M4a workspace entitlement deviations and follow-ups
+
+- Approval source of truth is the `workspace_entitlements` row state plus `audit_logs`; the legacy `approvals` table is not enabled or written for this flow.
+- `always_on` currently reuses the existing `org_quotas.workspaces` and `team_quotas.workspaces` headroom plus a positive `team_quotas.budget_usd` as the conservative quota/budget gate. There is no dedicated always-on allocation or price field yet; missing quotas or exhausted headroom return HTTP 409 with `ws_quota_exceeded`.
+- Workspace creation and start require an active entitlement scoped to the workspace's team. After revocation, an existing workspace remains readable and can be stopped, but it cannot be started and no new personal workspace can be created. Viewer and auditor roles do not bypass this gate.
+- Revoked entitlement rows are retained as approval/revocation history. Because the partial unique index only covers non-revoked rows, a later application creates a new row instead of overwriting history.
+- M4b prerequisites: strict data-plane isolation and runtime enforcement tied to entitlement/team scope, a dedicated always-on quota and price source, and usage/budget reconciliation before billing-critical approval automation.

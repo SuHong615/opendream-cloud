@@ -89,6 +89,11 @@ export const ORG_ADMIN_PERMISSIONS = [
   "capability.manage",
   "capability.publish",
   "capability.grant",
+  "capability.use",
+  "workspace.entitlement.read",
+  "workspace.entitlement.approve",
+  "workspace.entitlement.revoke",
+  "workspace.entitlement.always_on",
   "quota.manage",
 ] as const;
 
@@ -100,6 +105,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "team.read",
     "team.manage",
     "team.member.manage",
+    "capability.use",
+    "workspace.entitlement.read",
+    "workspace.entitlement.approve",
+    "workspace.entitlement.revoke",
     "capability.read",
     "workspace.read.any",
     "workspace.create",
@@ -151,6 +160,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "approval.read",
     "capability.read",
     "capability.create",
+    "capability.use",
+    "workspace.entitlement.read.self",
+    "workspace.entitlement.apply",
   ],
   operator: [
     "org.read",
@@ -171,6 +183,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "approval.read",
     "capability.read",
     "capability.publish",
+    "capability.use",
   ],
   viewer: ["org.read", "team.read", "workspace.read.self", "usage.read.self", "capability.read"],
   auditor: [
@@ -180,6 +193,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "audit.read.org",
     "usage.read.org",
     "usage.export",
+    "workspace.entitlement.read",
     "approval.read",
     "capability.read",
   ],

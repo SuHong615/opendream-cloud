@@ -538,6 +538,227 @@ paths:
                 $ref: '#/components/schemas/ApiKeyCreated'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/workspace-entitlements:
+    get:
+      tags:
+      - workspace-entitlements
+      operationId: listWorkspaceEntitlements
+      summary: List workspace entitlements for org_admin, team_admin, or auditor.
+      parameters:
+      - name: state
+        in: query
+        schema:
+          type: string
+          enum:
+          - pending
+          - active
+          - revoked
+      - name: team_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/Limit'
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Workspace entitlements.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlementList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - workspace-entitlements
+      operationId: applyWorkspaceEntitlement
+      summary: Apply for a workspace entitlement; non-revoked duplicates return 409.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkspaceEntitlementRequest'
+      responses:
+        '201':
+          description: ??? pending ??
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/workspace-entitlements/me:
+    get:
+      tags:
+      - workspace-entitlements
+      operationId: getMyWorkspaceEntitlement
+      summary: Get the caller current non-revoked workspace entitlement.
+      responses:
+        '200':
+          description: Workspace entitlements.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/workspace-entitlements/{id}:
+    parameters:
+    - $ref: '#/components/parameters/WorkspaceEntitlementId'
+    delete:
+      tags:
+      - workspace-entitlements
+      operationId: withdrawWorkspaceEntitlement
+      summary: Withdraw a pending entitlement as its applicant.
+      responses:
+        '204':
+          description: ???
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    patch:
+      tags:
+      - workspace-entitlements
+      operationId: updateWorkspaceEntitlementAlwaysOn
+      summary: Update always_on; org_admin only, subject to team quota and budget checks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkspaceEntitlementRequest'
+      responses:
+        '200':
+          description: ???
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/workspace-entitlements/{id}/approve:
+    parameters:
+    - $ref: '#/components/parameters/WorkspaceEntitlementId'
+    post:
+      tags:
+      - workspace-entitlements
+      operationId: approveWorkspaceEntitlement
+      summary: Approve a pending entitlement; org_admin or team_admin.
+      responses:
+        '200':
+          description: Approved workspace entitlement.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/workspace-entitlements/{id}/reject:
+    parameters:
+    - $ref: '#/components/parameters/WorkspaceEntitlementId'
+    post:
+      tags:
+      - workspace-entitlements
+      operationId: rejectWorkspaceEntitlement
+      summary: Reject a pending entitlement; org_admin or team_admin.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceEntitlementDecisionRequest'
+      responses:
+        '200':
+          description: Rejected workspace entitlement.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/workspace-entitlements/{id}/revoke:
+    parameters:
+    - $ref: '#/components/parameters/WorkspaceEntitlementId'
+    post:
+      tags:
+      - workspace-entitlements
+      operationId: revokeWorkspaceEntitlement
+      summary: Revoke a pending or active entitlement; org_admin or team_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceEntitlementRevokeRequest'
+      responses:
+        '200':
+          description: ???
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceEntitlement'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/workspaces:
     get:
       tags:
@@ -606,6 +827,8 @@ paths:
                 $ref: '#/components/schemas/Workspace'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
@@ -655,6 +878,8 @@ paths:
                 $ref: '#/components/schemas/Workspace'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/workspaces/{workspaceId}:
@@ -715,6 +940,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Workspace'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/workspaces/{workspaceId}/stop:
@@ -5884,6 +6111,13 @@ components:
       schema:
         type: string
         format: uuid
+    WorkspaceEntitlementId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ProviderId:
       name: providerId
       in: path
@@ -6116,6 +6350,7 @@ components:
       - workspace_destroy_cooldown
       - ticket_reused
       - tenant_context_missing
+      - entitlement_required
       - ticket_invalid
       - tenant_mismatch
       - tool_not_allowed
@@ -6600,6 +6835,126 @@ components:
         message:
           type: string
         retryable:
+          type: boolean
+    WorkspaceEntitlementState:
+      type: string
+      enum:
+      - pending
+      - active
+      - revoked
+    WorkspaceEntitlement:
+      type: object
+      required:
+      - id
+      - org_id
+      - user_id
+      - team_id
+      - team_name
+      - state
+      - always_on
+      - requested_at
+      - decided_at
+      - decided_by
+      - revoked_at
+      - revoke_reason
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        org_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        team_id:
+          type: string
+          format: uuid
+        team_name:
+          type: string
+        state:
+          $ref: '#/components/schemas/WorkspaceEntitlementState'
+        always_on:
+          type: boolean
+        requested_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        decided_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        decided_by:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        revoked_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        revoke_reason:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WorkspaceEntitlementList:
+      type: object
+      required:
+      - items
+      - next_offset
+      - request_id
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkspaceEntitlement'
+        next_offset:
+          type:
+          - integer
+          - 'null'
+          format: int32
+        request_id:
+          type: string
+    CreateWorkspaceEntitlementRequest:
+      type: object
+      properties:
+        team_id:
+          type: string
+          format: uuid
+          description: Optional team ID owned by the caller; defaults to the caller default team.
+    WorkspaceEntitlementDecisionRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    WorkspaceEntitlementRevokeRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    UpdateWorkspaceEntitlementRequest:
+      type: object
+      required:
+      - always_on
+      properties:
+        always_on:
           type: boolean
     Workspace:
       type: object

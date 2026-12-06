@@ -11,7 +11,7 @@ import { loadEnv } from "../src/env";
 import { migratePostgres } from "../src/db/postgres-migrate";
 import type { AppContext } from "../src/context";
 import type { FastifyInstance } from "fastify";
-import { devLogin, headers, type AuthSession } from "./helpers/app";
+import { devLogin, grantWorkspaceEntitlement, headers, type AuthSession } from "./helpers/app";
 
 /**
  * End-to-end app test against real PostgreSQL as the unprivileged `opencode_app` role.
@@ -144,6 +144,7 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     const key = await app.inject({ method: "POST", url: "/api/v1/api-keys", headers: headers(tenantA), payload: { name: "pg key" } });
     expect(key.statusCode).toBe(201);
 
+    await grantWorkspaceEntitlement(ctx, tenantA);
     const workspace = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",

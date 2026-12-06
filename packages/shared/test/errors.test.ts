@@ -66,7 +66,7 @@ describe("ApiError 两层错误模型", () => {
   test("错误码表稳定（防误删/误加）", () => {
     expect(API_ERROR_CODES).toContain("orchestrator_unavailable");
     expect(API_ERROR_CODES).toContain("model_gateway_unavailable");
-    expect(ERROR_REASONS.length).toBe(23);
+    expect(ERROR_REASONS.length).toBe(24);
     expect(WORKSPACE_ERROR_CODES.length).toBe(9);
     expect(new Set(API_ERROR_CODES).size).toBe(API_ERROR_CODES.length);
     expect(new Set(ERROR_REASONS).size).toBe(ERROR_REASONS.length);

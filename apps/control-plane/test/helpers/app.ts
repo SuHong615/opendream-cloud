@@ -82,6 +82,51 @@ export function headers(session: AuthSession): Record<string, string> {
   return { cookie: session.cookie, "x-csrf-token": session.csrf };
 }
 
+export interface GrantEntitlementOptions {
+  teamId?: string;
+  alwaysOn?: boolean;
+  state?: "pending" | "active" | "revoked";
+}
+
+/**
+ * P0-M4a test fixture: insert a workspace entitlement for the session user. Uses the same
+ * tenant-scoped DatabasePort as the app so it works under PostgreSQL FORCE RLS.
+ */
+export async function grantWorkspaceEntitlement(
+  ctx: AppContext,
+  session: AuthSession,
+  options: GrantEntitlementOptions = {},
+): Promise<{ id: string; teamId: string }> {
+  return ctx.dbPort.withTenant(
+    session.orgId,
+    async (tx) => {
+      const existing = await tx.get<{ id: string; team_id: string }>(
+        "SELECT id, team_id FROM workspace_entitlements WHERE org_id = ? AND user_id = ? AND state <> 'revoked' ORDER BY created_at DESC LIMIT 1",
+        [session.orgId, session.userId],
+      );
+      if (existing) return { id: existing.id, teamId: existing.team_id };
+      const team = options.teamId
+        ? await tx.get<{ id: string }>("SELECT id FROM teams WHERE org_id = ? AND id = ?", [session.orgId, options.teamId])
+        : await tx.get<{ id: string }>(
+            "SELECT id FROM teams WHERE org_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1",
+            [session.orgId],
+          );
+      if (!team) throw new Error("grantWorkspaceEntitlement: no team available");
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      const state = options.state ?? "active";
+      await tx.run(
+        `INSERT INTO workspace_entitlements
+           (id, org_id, user_id, team_id, state, always_on, requested_at, decided_at, decided_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ${options.alwaysOn ? "TRUE" : "FALSE"}, ?, ?, ?, ?, ?)`,
+        [id, session.orgId, session.userId, team.id, state, now, now, session.userId, now, now],
+      );
+      return { id, teamId: team.id };
+    },
+    { userId: session.userId },
+  );
+}
+
 export async function ensureReady(app: FastifyInstance, session: AuthSession, workspaceId: string): Promise<string> {
   for (let i = 0; i < 100; i += 1) {
     const response = await app.inject({

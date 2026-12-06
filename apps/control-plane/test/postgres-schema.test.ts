@@ -42,6 +42,7 @@ describe.skipIf(!url)("Postgres schema migration", () => {
         "api_keys",
         "workspaces",
         "workspace_events",
+        "workspace_entitlements",
         "model_providers",
         "models",
         "model_policies",

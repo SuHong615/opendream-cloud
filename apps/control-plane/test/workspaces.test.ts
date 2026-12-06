@@ -3,7 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
-import { devLogin, ensureReady, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
+import { devLogin, ensureReady, grantWorkspaceEntitlement, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 
 let harness: TestHarness;
 let app: FastifyInstance;
@@ -20,6 +20,7 @@ afterAll(async () => {
 const email = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`;
 
 async function ensure(session: AuthSession) {
+  await grantWorkspaceEntitlement(harness.ctx, session);
   return app.inject({ method: "POST", url: "/api/v1/workspaces/me/ensure", headers: headers(session) });
 }
 
