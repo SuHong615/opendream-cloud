@@ -17,7 +17,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEPLOY_ROOT = join(ROOT, "deploy");
 const ENVIRONMENTS = new Set(["development", "staging", "production", "test"]);
 const SUPERUSER_ROLES = new Set(["postgres", "opencode", "test", "root"]);
-const SENSITIVE_KEYS = ["SESSION_SECRET", "APIKEY_PEPPER", "TICKET_SECRET"];
+const SENSITIVE_KEYS = ["SESSION_SECRET", "APIKEY_PEPPER", "TICKET_SECRET", "MEMORY_API_KEY", "MODEL_SECRET_KEY"];
 const REQUIRED_FILES = [
   "deploy/ack/control-plane-incluster.yaml",
   "deploy/kind/30-data-plane.yaml",

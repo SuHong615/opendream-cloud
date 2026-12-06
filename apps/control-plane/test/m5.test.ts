@@ -128,6 +128,38 @@ describe("M5 eval proxy / observability / organizations", () => {
     expect((await harness.app.inject({ method: "GET", url: "/api/v1/evaluators", headers: { cookie: session.cookie } })).statusCode).toBe(404);
   });
 
+  test("M5-MEM-02 rejects MEMORY_API_KEY without a session", async () => {
+    const response = await harness.app.inject({
+      method: "GET",
+      url: "/api/v1/memories",
+      headers: { authorization: "Bearer test-memory-key", "x-oc-org-id": "attacker-selected-org" },
+    });
+    expect(response.statusCode).toBe(401);
+    expect((response.json() as { error: { code: string } }).error.code).toBe("unauthorized");
+  });
+
+  test("M5-MEM-03 ignores client x-oc-org-id and uses the session tenant", async () => {
+    const tenantA = await devLogin(harness.app, email("m5-mem-tenant-a"));
+    const tenantB = await devLogin(harness.app, email("m5-mem-tenant-b"));
+    expect(tenantA.orgId).not.toBe(tenantB.orgId);
+
+    const spoofed = await harness.app.inject({
+      method: "GET",
+      url: "/api/v1/memories",
+      headers: { cookie: tenantA.cookie, "x-oc-org-id": tenantB.orgId },
+    });
+    expect(spoofed.statusCode).toBe(200);
+    expect(lastUpstreamHeaders.org).toBe(tenantA.orgId);
+
+    const tenantBRequest = await harness.app.inject({
+      method: "GET",
+      url: "/api/v1/memories",
+      headers: { cookie: tenantB.cookie },
+    });
+    expect(tenantBRequest.statusCode).toBe(200);
+    expect(lastUpstreamHeaders.org).toBe(tenantB.orgId);
+  });
+
   test("M5-OBS-01 overview/timeseries：只读、viewer 可读、degraded 不 5xx", async () => {
     const session = await devLogin(harness.app, email("m5-obs"));
     const overview = await harness.app.inject({ method: "GET", url: "/api/v1/observability/overview?range=24h", headers: { cookie: session.cookie } });

@@ -3,6 +3,7 @@ apiVersion: v1
 kind: Secret
 metadata: { name: control-plane-env, namespace: opencode-control }
 type: Opaque
+# kind demo credentials only; production must inject all secrets from KMS/ESO/Vault.
 stringData:
   DATABASE_URL: postgresql://opencode_app@postgres:5432/opencode
   DATABASE_MIGRATION_URL: postgresql://opencode_platform@postgres:5432/opencode
@@ -10,6 +11,8 @@ stringData:
   SESSION_SECRET: dev-only-change-me-32bytes-minimum-000
   APIKEY_PEPPER: dev-only-change-me-32bytes-minimum-000
   TICKET_SECRET: dev-only-change-me-32bytes-minimum-000
+  MEMORY_API_KEY: kind-demo-memory-api-key-change-me
+  MODEL_SECRET_KEY: kind-demo-model-secret-key-change-me-32chars
   DESTROY_COOLDOWN_MIN: "5"
 ---
 apiVersion: apps/v1

@@ -36,12 +36,19 @@ helmfile -f deploy/onprem/helmfile.yaml sync
 kubectl -n opendream-control create secret generic control-plane-env \
   --from-literal=DATABASE_URL='postgresql://opencode_app:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream' \
   --from-literal=DATABASE_MIGRATION_URL='postgresql://opencode_platform:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream' \
-  --from-literal=DATABASE_PLATFORM_URL='postgresql://opencode_platform:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream'
+  --from-literal=DATABASE_PLATFORM_URL='postgresql://opencode_platform:<password>@postgresql-ha-pgpool.opendream-data.svc:5432/opendream' \
+  --from-literal=SESSION_SECRET='<session-secret-from-vault>' \
+  --from-literal=APIKEY_PEPPER='<apikey-pepper-from-vault>' \
+  --from-literal=TICKET_SECRET='<ticket-secret-from-vault>' \
+  --from-literal=MEMORY_API_KEY='<memory-api-key-from-vault>' \
+  --from-literal=MODEL_SECRET_KEY='<model-encryption-key-from-vault-32chars-min>'
 ```
 
 - `opencode_app`：`LOGIN NOBYPASSRLS`，仅供 control-plane 请求面使用；
 - `opencode_platform`：`LOGIN BYPASSRLS`，仅供迁移、回填与 outbox publisher 使用；
 - `postgres` / `opencode` / `test` 等 superuser 不得出现在 `DATABASE_URL` 中。
+
+生产启动还要求 `SESSION_SECRET`、`APIKEY_PEPPER`、`TICKET_SECRET`、`MEMORY_API_KEY`、`MODEL_SECRET_KEY` 全部来自外部 Secret/KMS（Vault、OpenBao 或 External Secrets Operator），不得使用仓库默认值或提交明文；其中 `MODEL_SECRET_KEY` 至少 32 字符。
 
 `bun run validate:deploy` 会校验仓库内可解析的连接串，并要求 on-prem manifest 声明 `opendream.cloud/database-role: opencode_app`。外部 Secret 的实际内容仍需在部署流水线中用数据库角色检查步骤验证。
 

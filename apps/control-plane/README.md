@@ -39,20 +39,21 @@ DATABASE_URL=postgresql://opencode_app:...@localhost:5432/opendream bun run star
 | `DATABASE_MIGRATION_URL` | 回退 `DATABASE_URL` | `opencode_platform`（BYPASSRLS）连接；生产建议独立凭证 |
 | `DATABASE_POOL_MAX` | `10` | 连接池上限 |
 | `DATABASE_PATH` | `.data/control-plane.sqlite` | **仅测试** SQLite 回退使用 |
-| `SESSION_SECRET` / `SESSION_HMAC_SECRET`（G5 统一） | dev 值 | 会话 Cookie HMAC |
-| `APIKEY_PEPPER` | dev 值 | `ock_` Key HMAC pepper |
-| `TICKET_SECRET` | dev 值 | access-ticket HMAC（生产换 ed25519） |
+| `SESSION_SECRET` | dev 值 | 会话 Cookie HMAC；生产必须显式注入 |
+| `APIKEY_PEPPER` | dev 值 | `ock_` Key HMAC pepper；生产必须显式注入 |
+| `TICKET_SECRET` | dev 值 | access-ticket HMAC（生产换 ed25519）；生产必须显式注入 |
+| `MEMORY_API_KEY` | dev 值 | memory-service 门面出站 Bearer；生产必须显式注入，不能作为用户租户身份 |
 | `ALLOW_DEV_LOGIN` | `0` | 生产必须 `0`；本地/测试显式 `1` |
 | `DESTROY_COOLDOWN_MIN` | `5` | 冷却期分钟（5–1440） |
 | `MOCK_PROVISION_MS` | `120` | Mock Provisioner 状态推进步长 |
-| `MODEL_SECRET_KEY` | 由 `SESSION_SECRET` 派生 | 供应商 API Key AES-256-GCM 加密密钥 |
+| `MODEL_SECRET_KEY` | dev 回退 `SESSION_SECRET` | 供应商 API Key AES-256-GCM 加密密钥；生产必须显式注入且 ≥32 字符 |
 | `MODEL_PROVIDER_TEST_TIMEOUT_MS` | `10000` | `/model-providers/:id/test` 拉取 `/models` 超时 |
 | `OPENCODE_CONFIG_OUT` | Win `.data/opencode.json` / Linux `/shared/opencode.json` | 生成的 opencode 配置目标（compose 挂载到 workspace） |
 | `MCP_HUB_URL` | `http://127.0.0.1:4104` | v3 MCP 数据面（registry/lifecycle 转发）；**4104 为唯一端口，历史端口值已作废，出现即测试失败** |
 | `MCP_INTERNAL_TOKEN` | 无 | hub → control-plane `call-logs:batch` 共享 token |
 | `SEED_DEV` | `1` | 仅 SQLite 测试模式：幂等 seed 企业 Mock provider + 旧 LiteLLM + dev 策略 |
 
-> ⚠️ 生产环境必须提供真实 secret；dev 默认值仅用于本机。`opencode_app` 绝不能有 `BYPASSRLS`。
+> ⚠️ `NODE_ENV=production` 时，`SESSION_SECRET`、`APIKEY_PEPPER`、`TICKET_SECRET`、`MEMORY_API_KEY`、`MODEL_SECRET_KEY` 必须由外部 Secret/KMS 显式注入；启动护栏会拒绝四个内置默认值，并要求 `MODEL_SECRET_KEY` ≥32 字符。dev 默认值仅用于本机。`opencode_app` 绝不能有 `BYPASSRLS`。
 
 ## 多租户 / RLS
 

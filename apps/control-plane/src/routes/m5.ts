@@ -92,21 +92,8 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   // ---------------- memory / experience 门面（代理 memory-service，不在本地存数据）
   // 公开路径：/api/v1/memories*、/api/v1/experiences*；上游 mem0 数据面 /v1/memories* 不对外暴露。
   const proxyMemory = async (request: FastifyRequest, reply: { code: (n: number) => { send: (b?: unknown) => unknown } }, upstreamPath: string) => {
-    let principal: Principal;
-    try {
-      principal = await requireSession(ctx, request);
-    } catch {
-      const auth = typeof request.headers.authorization === "string" ? request.headers.authorization : "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-      if (!token || token !== ctx.env.MEMORY_API_KEY) throw new ApiError({ code: "unauthorized", status: 401, message: "authentication required" });
-      principal = {
-        kind: "session",
-        orgId: typeof request.headers["x-oc-org-id"] === "string" ? request.headers["x-oc-org-id"] : "local-memory-org",
-        userId: "memory-api-key",
-        role: "viewer",
-        scopes: ["*"],
-      } as Principal;
-    }
+    // Ignore all client-supplied x-oc-* headers. Tenant identity below comes only from the authenticated session.
+    const principal = await requireSession(ctx, request);
     const write = !["GET", "HEAD"].includes(request.method);
     if (write) requireCsrf(request, principal);
     const url = new URL(request.url, "http://control-plane.local");
