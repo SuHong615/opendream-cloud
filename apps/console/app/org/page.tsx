@@ -11,7 +11,7 @@ import { ApiError, api } from "@/lib/api";
 import type { OrgMember, OrgQuota } from "@/lib/m5-types";
 import type { Me, Team, TeamMember } from "@/lib/types";
 
-export const ROLE_LABEL: Record<string, string> = {
+const ROLE_LABEL: Record<string, string> = {
   org_admin: "组织管理员",
   team_admin: "团队管理员",
   builder: "构建者",
