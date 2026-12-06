@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Client } from "pg";
 import { buildApp } from "../src/app";
 import { loadEnv } from "../src/env";
+import { migratePostgres } from "../src/db/postgres-migrate";
 import type { AppContext } from "../src/context";
 import type { FastifyInstance } from "fastify";
 import { devLogin, headers, type AuthSession } from "./helpers/app";
@@ -46,6 +47,8 @@ async function admin<T>(fn: (client: Client) => Promise<T>): Promise<T> {
 
 describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => {
   beforeAll(async () => {
+    // Fresh CI databases may not have the role/table set yet; migrate first (idempotent).
+    await migratePostgres(adminUrl!);
     // CI uses scram auth; give the test-only app role a password (created by migrations as LOGIN).
     await admin((client) => client.query(`ALTER ROLE opencode_app PASSWORD '${APP_PASSWORD}'`));
     appUrl = adminUrl!.replace("://postgres@", "://opencode_app@").replace("://postgres:", `://opencode_app:${APP_PASSWORD}@`);
