@@ -37,3 +37,12 @@ production
 {{ $environment }}
 {{- end -}}
 {{- end -}}
+
+{{- define "opendream-cloud.validateAuthOverlay" -}}
+{{- $environment := .Values.global.environment | default "development" -}}
+{{- $allowDevLogin := .Values.controlPlane.env.ALLOW_DEV_LOGIN | default "0" | toString -}}
+{{- $oidcMock := .Values.controlPlane.env.OIDC_MOCK | default "0" | toString -}}
+{{- if and (ne $environment "dev") (or (eq $allowDevLogin "1") (eq $oidcMock "1")) -}}
+{{- fail "ALLOW_DEV_LOGIN and OIDC_MOCK may only be enabled by values-dev.yaml with global.environment=dev" -}}
+{{- end -}}
+{{- end -}}
