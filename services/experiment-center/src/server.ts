@@ -111,7 +111,7 @@ app.addHook("onRequest", async (request, reply) => {
 });
 app.setErrorHandler((error, request, reply) => {
   const status = (error as { status?: number }).status ?? 500;
-  return reply.code(status).send({ error: { code: status === 404 ? "not_found" : "validation_failed", message: error.message, request_id: String(request.headers["x-request-id"] ?? "") } });
+  return reply.code(status).send({ error: { code: status === 404 ? "not_found" : "validation_failed", message: error instanceof Error ? error.message : "unknown error", request_id: String(request.headers["x-request-id"] ?? "") } });
 });
 
 app.get("/healthz", async () => ({ status: "ok", service: "experiment-center", version: VERSION, experiments: experiments.size }));
