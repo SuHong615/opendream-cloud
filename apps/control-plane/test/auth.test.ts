@@ -36,7 +36,7 @@ describe("AUTH", () => {
     expect(response.statusCode).toBe(200);
     const body = response.json() as { user: { email: string }; active_org: { role: string }; permissions: string[] };
     expect(body.user.email).toBe(address);
-    expect(body.active_org.role).toBe("owner");
+    expect(body.active_org.role).toBe("org_admin");
     expect(body.permissions).toContain("workspace.create");
   });
 

@@ -75,6 +75,27 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/api/v1/experiences/*",
   "/api/v1/memories",
   "/api/v1/experiences",
+  // P0-M2 identity/authorization extensions (openapi 1.1 increment / allowlist)
+  "/api/v1/auth/mock-authorize",
+  "/api/v1/auth/orgs/{orgId}/switch",
+  "/api/v1/orgs/{orgId}/domains",
+  "/api/v1/orgs/{orgId}/domains/{domainId}/verify",
+  "/api/v1/orgs/{orgId}/domains/{domainId}",
+  "/api/v1/orgs/{orgId}/idp",
+  "/api/v1/orgs/{orgId}/scim-tokens",
+  "/api/v1/orgs/{orgId}/scim-tokens/{tokenId}/rotate",
+  "/api/v1/orgs/{orgId}/scim-tokens/{tokenId}",
+  "/api/v1/orgs/{orgId}/group-role-map",
+  "/api/v1/orgs/{orgId}/group-role-map/{idpGroup}",
+  "/api/v1/teams",
+  "/api/v1/teams/{teamId}",
+  "/api/v1/teams/{teamId}/members",
+  "/api/v1/teams/{teamId}/members/{userId}",
+  "/scim/v2/ServiceProviderConfig",
+  "/scim/v2/Users",
+  "/scim/v2/Users/{userId}",
+  "/scim/v2/Groups",
+  "/scim/v2/Groups/{groupId}",
 ]);
 
 function toOpenApiPath(path: string): string {

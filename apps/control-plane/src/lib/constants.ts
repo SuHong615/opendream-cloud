@@ -16,7 +16,11 @@ export const ACCESS_TICKET_TTL_SECONDS = 60;
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 export const CONTROL_PLANE_PORT = 4000;
 
-export const ORG_ROLES = ["owner", "admin", "member", "viewer"] as const;
+/**
+ * P0-M2 tenant roles. Legacy M1 values (owner/admin/member/viewer) are normalized by
+ * `canonicalRole()` in lib/permissions.ts for old sessions / DB rows.
+ */
+export const ORG_ROLES = ["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"] as const;
 export type OrgRole = (typeof ORG_ROLES)[number];
 
 export const WORKSPACE_STATES = [

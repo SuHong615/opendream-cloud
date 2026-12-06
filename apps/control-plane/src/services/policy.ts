@@ -3,6 +3,7 @@
 // Author: suhong
 import type { DatabasePort } from "../db/port";
 import type { Principal } from "../types";
+import { canonicalRole } from "../lib/permissions";
 
 export interface ModelRow {
   id: string;
@@ -82,7 +83,7 @@ function ruleMatches(rule: RuleRow, principal: Principal): boolean {
     case "org":
       return true;
     case "role":
-      return rule.subject_role === principal.role;
+      return canonicalRole(rule.subject_role ?? "") === principal.role;
     case "user":
       return rule.subject_id === principal.userId;
     case "team":

@@ -7,9 +7,14 @@ import type { AppContext } from "../context";
 import type { DatabasePort } from "../db/port";
 import { ApiError } from "../lib/errors";
 import { randomId } from "../lib/crypto";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 import { auditFromRequest } from "../services/audit";
+import { requirePermission } from "../services/authz";
+import { ensureUser, findUserByEmail, teamRoleForOrgRole } from "../services/identity";
+import { canonicalRole } from "../lib/permissions";
 import type { Principal } from "../types";
+
+const ORG_ROLE_INPUT = z.enum(["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]);
 
 interface OrgQuota {
   workspaces: number;
@@ -46,7 +51,7 @@ async function saveQuota(ctx: AppContext, orgId: string, quota: OrgQuota): Promi
 async function addToDefaultTeam(tx: DatabasePort, orgId: string, userId: string, role: string): Promise<void> {
   const teamId = await tx.get<{ id: string }>("SELECT id FROM teams WHERE org_id = ? AND is_default = TRUE LIMIT 1", [orgId]);
   if (!teamId) return;
-  const teamRole = role === "owner" || role === "admin" ? "team_admin" : "viewer";
+  const teamRole = teamRoleForOrgRole(role);
   await tx.run(
     `INSERT INTO team_members (id, org_id, team_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (team_id, user_id) DO NOTHING`,
@@ -58,32 +63,25 @@ async function addMember(
   ctx: AppContext,
   orgId: string,
   email: string,
-  role: "owner" | "admin" | "member" | "viewer",
+  role: "org_admin" | "team_admin" | "builder" | "operator" | "viewer" | "auditor",
   invitedBy: string,
 ): Promise<{ id: string; member_id: string; user_id: string; email: string; role: string }> {
   const now = Date.now();
   const memberId = randomId();
+  const normalized = email.trim().toLowerCase();
+  const canonical = canonicalRole(role) ?? "viewer";
   const userId = await ctx.dbPort.withTenant(orgId, async (tx) => {
-    const existing = await tx.get<{ id: string }>("SELECT id FROM users WHERE email = ?", [email]);
-    const id = existing?.id ?? randomId();
-    if (!existing) {
-      await tx.run("INSERT INTO users (id, email, display_name, locale, status, created_at) VALUES (?, ?, ?, 'zh-CN', 'active', ?)", [
-        id,
-        email,
-        email.split("@")[0]!,
-        now,
-      ]);
-    }
+    const id = await ensureUser(tx, { email: normalized, displayName: normalized.split("@")[0], now });
     const membership = await tx.get<{ id: string }>("SELECT id FROM memberships WHERE org_id = ? AND user_id = ?", [orgId, id]);
     if (membership) throw new ApiError({ code: "conflict", status: 409, message: "member already exists" });
     await tx.run(
       "INSERT INTO memberships (id, org_id, user_id, role, status, invited_by, invited_at, joined_at, created_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)",
-      [memberId, orgId, id, role, invitedBy, now, now, now],
+      [memberId, orgId, id, canonical, invitedBy, now, now, now],
     );
-    await addToDefaultTeam(tx, orgId, id, role);
+    await addToDefaultTeam(tx, orgId, id, canonical);
     return id;
   });
-  return { id: memberId, member_id: memberId, user_id: userId, email, role };
+  return { id: memberId, member_id: memberId, user_id: userId, email: normalized, role: canonical };
 }
 
 function maskText(text: string): string {
@@ -286,28 +284,34 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     app.post(`${base}/:orgId/members`, async (request, reply) => {
       const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
-      requireRole(principal, ["owner", "admin"]);
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
-      const body = parseInput(z.object({ email: z.string().email(), role: z.enum(["owner", "admin", "member", "viewer"]).default("member") }), request.body ?? {}, "body");
-      const created = await addMember(ctx, orgId, body.email, body.role ?? "member", principal.userId);
+      await requirePermission(ctx, request, principal, "member.invite", { type: "org", id: orgId });
+      const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("builder") }), request.body ?? {}, "body");
+      const created = await addMember(ctx, orgId, body.email, body.role ?? "builder", principal.userId);
       return reply.code(201).send(created);
     });
     app.patch(`${base}/:orgId/members/:memberId`, async (request) => {
       const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
-      requireRole(principal, ["owner", "admin"]);
       const { orgId, memberId } = request.params as { orgId: string; memberId: string };
       requireOrgAccess(principal, orgId);
-      const body = parseInput(z.object({ role: z.enum(["owner", "admin", "member", "viewer"]) }), request.body ?? {}, "body");
+      await requirePermission(ctx, request, principal, "role.assign", { type: "org_member", id: memberId });
+      const body = parseInput(z.object({ role: ORG_ROLE_INPUT }), request.body ?? {}, "body");
       const result = await ctx.dbPort.withTenant(orgId, async (tx) => {
         const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, orgId]);
         if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-        if (member.role === "owner" && body.role !== "owner") {
-          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [orgId]);
-          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
+        if (canonicalRole(member.role) === "org_admin" && body.role !== "org_admin") {
+          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role IN ('owner','org_admin') AND status = 'active'", [orgId]);
+          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last org_admin" });
         }
         await tx.run("UPDATE memberships SET role = ? WHERE id = ?", [body.role, memberId]);
+        // Role (downward) change invalidates the target's existing sessions.
+        await tx.run("UPDATE sessions SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL", [
+          Date.now(),
+          orgId,
+          member.user_id,
+        ]);
         return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
       });
       return result;
@@ -315,17 +319,22 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     app.delete(`${base}/:orgId/members/:memberId`, async (request, reply) => {
       const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
-      requireRole(principal, ["owner", "admin"]);
       const { orgId, memberId } = request.params as { orgId: string; memberId: string };
       requireOrgAccess(principal, orgId);
+      await requirePermission(ctx, request, principal, "member.remove", { type: "org_member", id: memberId });
       await ctx.dbPort.withTenant(orgId, async (tx) => {
         const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, orgId]);
         if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-        if (member.role === "owner" || member.user_id === principal.userId) {
-          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [orgId]);
-          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
+        if (canonicalRole(member.role) === "org_admin" || member.user_id === principal.userId) {
+          const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role IN ('owner','org_admin') AND status = 'active'", [orgId]);
+          if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last org_admin" });
         }
         await tx.run("DELETE FROM memberships WHERE id = ?", [memberId]);
+        await tx.run("UPDATE sessions SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL", [
+          Date.now(),
+          orgId,
+          member.user_id,
+        ]);
       });
       return reply.code(204).send();
     });
@@ -338,9 +347,9 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     app.put(`${base}/:orgId/quotas`, async (request) => {
       const principal = await requireSession(ctx, request);
       requireCsrf(request, principal);
-      requireRole(principal, ["owner"]);
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
+      await requirePermission(ctx, request, principal, "quota.manage", { type: "org", id: orgId });
       const body = parseInput(
         z.object({
           workspaces: z.number().int().min(0).optional(),
@@ -376,27 +385,32 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   app.post("/api/v1/organizations/current/members", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
-    const body = parseInput(z.object({ email: z.string().email(), role: z.enum(["owner", "admin", "member", "viewer"]).default("member") }), request.body ?? {}, "body");
-    const created = await addMember(ctx, principal.orgId, body.email, body.role ?? "member", principal.userId);
-    auditFromRequest(ctx, { request, principal, action: "org.member.add", resourceType: "org_member", resourceId: created.id, outcome: "success", detail: { email: body.email, role: body.role } });
+    await requirePermission(ctx, request, principal, "member.invite", { type: "org", id: principal.orgId });
+    const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("builder") }), request.body ?? {}, "body");
+    const created = await addMember(ctx, principal.orgId, body.email, body.role ?? "builder", principal.userId);
+    auditFromRequest(ctx, { request, principal, action: "org.member.add", resourceType: "org_member", resourceId: created.id, outcome: "success", detail: { email: body.email, role: created.role } });
     return reply.code(201).send(created);
   });
 
   app.patch("/api/v1/organizations/current/members/:memberId", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "role.assign", { type: "org_member", id: (request.params as { memberId?: string }).memberId ?? null });
     const { memberId } = request.params as { memberId: string };
-    const body = parseInput(z.object({ role: z.enum(["owner", "admin", "member", "viewer"]) }), request.body ?? {}, "body");
+    const body = parseInput(z.object({ role: ORG_ROLE_INPUT }), request.body ?? {}, "body");
     const result = await ctx.dbPort.withTenant(principal.orgId, async (tx) => {
       const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, principal.orgId]);
       if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-      if (member.role === "owner" && body.role !== "owner") {
-        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [principal.orgId]);
-        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last owner" });
+      if (canonicalRole(member.role) === "org_admin" && body.role !== "org_admin") {
+        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role IN ('owner','org_admin') AND status = 'active'", [principal.orgId]);
+        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot demote last org_admin" });
       }
       await tx.run("UPDATE memberships SET role = ? WHERE id = ?", [body.role, memberId]);
+      await tx.run("UPDATE sessions SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL", [
+        Date.now(),
+        principal.orgId,
+        member.user_id,
+      ]);
       return { id: memberId, member_id: memberId, user_id: member.user_id, role: body.role };
     });
     auditFromRequest(ctx, { request, principal, action: "org.member.update", resourceType: "org_member", resourceId: memberId, outcome: "success", detail: { role: body.role } });
@@ -406,16 +420,21 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   app.delete("/api/v1/organizations/current/members/:memberId", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "member.remove", { type: "org_member", id: (request.params as { memberId?: string }).memberId ?? null });
     const { memberId } = request.params as { memberId: string };
     await ctx.dbPort.withTenant(principal.orgId, async (tx) => {
       const member = await tx.get<{ user_id: string; role: string }>("SELECT user_id, role FROM memberships WHERE id = ? AND org_id = ?", [memberId, principal.orgId]);
       if (!member) throw new ApiError({ code: "not_found", status: 404, message: "member not found" });
-      if (member.role === "owner" || member.user_id === principal.userId) {
-        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role = 'owner' AND status = 'active'", [principal.orgId]);
-        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last owner" });
+      if (canonicalRole(member.role) === "org_admin" || member.user_id === principal.userId) {
+        const owners = await tx.get<{ c: number }>("SELECT COUNT(*) AS c FROM memberships WHERE org_id = ? AND role IN ('owner','org_admin') AND status = 'active'", [principal.orgId]);
+        if (Number(owners?.c ?? 0) <= 1) throw new ApiError({ code: "conflict", status: 409, message: "cannot remove last org_admin" });
       }
       await tx.run("DELETE FROM memberships WHERE id = ?", [memberId]);
+      await tx.run("UPDATE sessions SET revoked_at = ? WHERE org_id = ? AND user_id = ? AND revoked_at IS NULL", [
+        Date.now(),
+        principal.orgId,
+        member.user_id,
+      ]);
     });
     auditFromRequest(ctx, { request, principal, action: "org.member.remove", resourceType: "org_member", resourceId: memberId, outcome: "success" });
     return reply.code(204).send();
@@ -429,7 +448,7 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
   app.put("/api/v1/organizations/current/quotas", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner"]);
+    await requirePermission(ctx, request, principal, "quota.manage", { type: "org", id: principal.orgId });
     const body = parseInput(
       z.object({
         workspaces: z.number().int().min(0).optional(),

@@ -46,7 +46,7 @@ describe("control-plane eval 门面", () => {
     expect((response.json() as { items: Array<{ path: string }> }).items[0]?.path).toBe("/api/v1/eval-runs");
     expect(lastHeaders.org).toBe(session.orgId);
     expect(lastHeaders.user).toBe(session.userId);
-    expect(lastHeaders.roles).toBe("owner");
+    expect(lastHeaders.roles).toBe("org_admin");
     expect(lastGetContentType).toBeNull();
   });
 

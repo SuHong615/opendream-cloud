@@ -8,8 +8,9 @@ import { ApiError, badRequest } from "../lib/errors";
 import { encryptSecret, secretKeyFor } from "../lib/secret-box";
 import { randomId } from "../lib/crypto";
 import { auditFromRequest } from "../services/audit";
+import { requirePermission } from "../services/authz";
 import { enqueueOutbox } from "../services/outbox";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
 interface CredentialRow {
   id: string;
@@ -47,7 +48,7 @@ export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext):
   app.post("/api/v1/credentials", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "credential.manage", { type: "credential" });
     const body = parseInput(z.object({
       name: z.string().min(1).max(80),
       env_key: z.string().regex(envKey),
@@ -73,7 +74,7 @@ export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext):
   app.put("/api/v1/credentials/:credentialId", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "credential.manage", { type: "credential", id: (request.params as { credentialId?: string }).credentialId ?? null });
     const { credentialId } = z.object({ credentialId: z.string() }).parse(request.params);
     const row = await ctx.dbPort.get<CredentialRow>("SELECT * FROM credentials WHERE id = ? AND org_id = ?", [credentialId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "credential not found" });
@@ -90,7 +91,7 @@ export function registerCredentialRoutes(app: FastifyInstance, ctx: AppContext):
   app.delete("/api/v1/credentials/:credentialId", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "credential.manage", { type: "credential", id: (request.params as { credentialId?: string }).credentialId ?? null });
     const { credentialId } = z.object({ credentialId: z.string() }).parse(request.params);
     await ctx.dbPort.run("DELETE FROM credentials WHERE id = ? AND org_id = ?", [credentialId, principal.orgId]);
     auditFromRequest(ctx, { request, principal, action: "credential.delete", resourceType: "credential", resourceId: credentialId, outcome: "success" });

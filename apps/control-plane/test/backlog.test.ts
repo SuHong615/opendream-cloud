@@ -11,6 +11,13 @@ let app: FastifyInstance;
 beforeAll(async () => {
   harness = await setupHarness({ OIDC_ENABLED: "1", OIDC_MOCK: "1", OIDC_REDIRECT_URI: "http://localhost:4000/api/v1/auth/callback" });
   app = harness.app;
+  // P0-M2: OIDC no longer creates a personal org. Seed a verified tenant domain so the
+  // mock IdP assertion can be mapped (and JIT-provisioned) into an existing organization.
+  const oidcOwner = await devLogin(app, `oidc-owner-${crypto.randomUUID().slice(0, 8)}@example.com`);
+  const now = Date.now();
+  harness.ctx.sqlite
+    .query("INSERT INTO org_domains (id, org_id, domain, verified_at, verification_token, created_at) VALUES (?, ?, ?, ?, NULL, ?)")
+    .run(crypto.randomUUID(), oidcOwner.orgId, "example.com", now, now);
 });
 afterAll(async () => {
   await harness.close();

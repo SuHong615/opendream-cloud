@@ -6,7 +6,8 @@ import { z } from "zod";
 import type { AppContext } from "../context";
 import { ApiError } from "../lib/errors";
 import { auditFromRequest } from "../services/audit";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { requirePermission } from "../services/authz";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
 interface PromptRow {
   id: string;
@@ -64,7 +65,7 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.post("/api/v1/prompts", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "prompt.edit", { type: "prompt" });
     const body = parseInput(bodySchema, request.body ?? {});
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -76,8 +77,8 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.patch("/api/v1/prompts/:promptId", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
     const { promptId } = request.params as { promptId: string };
+    await requirePermission(ctx, request, principal, "prompt.edit", { type: "prompt", id: promptId });
     const row = await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ? AND org_id = ?", [promptId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "prompt not found or system preset is read-only" });
     const body = parseInput(bodySchema.partial(), request.body ?? {});
@@ -98,8 +99,8 @@ export function registerPromptRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.delete("/api/v1/prompts/:promptId", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
     const { promptId } = request.params as { promptId: string };
+    await requirePermission(ctx, request, principal, "prompt.edit", { type: "prompt", id: promptId });
     const row = await ctx.dbPort.get<PromptRow>("SELECT * FROM prompts WHERE id = ? AND org_id = ?", [promptId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "prompt not found or system preset is read-only" });
     await ctx.dbPort.run("DELETE FROM prompts WHERE id = ?", [promptId]);

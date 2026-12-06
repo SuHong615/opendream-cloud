@@ -7,8 +7,10 @@ import type { AppContext } from "../context";
 import { ApiError } from "../lib/errors";
 import { newApiKey, randomId } from "../lib/crypto";
 import { auditFromRequest } from "../services/audit";
+import { requirePermission } from "../services/authz";
 import { uploadExport } from "../services/export-storage";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { canonicalRole } from "../lib/permissions";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
 interface ExportJob { id: string; org_id: string; kind: "audit" | "usage"; status: "completed"; content: string; created_at: string; rows: number }
 const exports = new Map<string, ExportJob>();
@@ -62,7 +64,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
           body.name,
           now,
         ]);
-        await tx.run("INSERT INTO memberships (id, org_id, user_id, role, status, created_at) VALUES (?, ?, ?, 'owner', 'active', ?)", [
+        await tx.run("INSERT INTO memberships (id, org_id, user_id, role, status, created_at) VALUES (?, ?, ?, 'org_admin', 'active', ?)", [
           randomId(),
           orgId,
           principal.userId,
@@ -84,7 +86,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
       { userId: principal.userId },
     );
     auditFromRequest(ctx, { request, principal, action: "org.create", resourceType: "org", resourceId: orgId, outcome: "success", detail: { name: body.name } });
-    return reply.code(201).send({ id: orgId, slug, name: body.name, role: "owner" });
+    return reply.code(201).send({ id: orgId, slug, name: body.name, role: "org_admin" });
   });
   app.get("/api/v1/orgs/:orgId", async (request) => {
     const principal = await requireSession(ctx, request);
@@ -102,7 +104,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
     const { orgId } = z.object({ orgId: z.string() }).parse(request.params);
     const body = parseInput(z.object({ name: z.string().min(1).max(120).optional() }), request.body ?? {});
     const member = await ctx.dbPort.get<{ role: string }>("SELECT role FROM memberships WHERE org_id = ? AND user_id = ?", [orgId, principal.userId]);
-    if (!member || !["owner", "admin"].includes(member.role)) throw new ApiError({ code: "not_found", status: 404, message: "organization not found" });
+    if (!member || canonicalRole(member.role) !== "org_admin") throw new ApiError({ code: "not_found", status: 404, message: "organization not found" });
     if (body.name) {
       await ctx.dbPort.withTenant(orgId, (tx) => tx.run("UPDATE orgs SET name = ? WHERE id = ?", [body.name, orgId]), {
         userId: principal.userId,
@@ -138,6 +140,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post("/api/v1/audit-logs/exports", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
+    await requirePermission(ctx, request, principal, "audit.read.org", { type: "audit_log" });
     const rows = await ctx.dbPort.all("SELECT * FROM audit_logs WHERE org_id = ? ORDER BY created_at DESC LIMIT 10000", [principal.orgId]);
     const content = rows.map((row) => JSON.stringify(row)).join("\n");
     const job: ExportJob = { id: randomId(), org_id: principal.orgId, kind: "audit", status: "completed", content, created_at: new Date().toISOString(), rows: rows.length };
@@ -154,6 +157,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post("/api/v1/usage/exports", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
+    await requirePermission(ctx, request, principal, "usage.export", { type: "usage" });
     const rows = await ctx.dbPort.all("SELECT * FROM usage_records WHERE org_id = ? ORDER BY occurred_at DESC LIMIT 10000", [principal.orgId]);
     const content = rows.map((row) => JSON.stringify(row)).join("\n");
     const job: ExportJob = { id: randomId(), org_id: principal.orgId, kind: "usage", status: "completed", content, created_at: new Date().toISOString(), rows: rows.length };
@@ -227,7 +231,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.delete("/api/v1/model-policies/:policyId", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.policy.manage", { type: "model_policy", id: (request.params as { policyId?: string }).policyId ?? null });
     const { policyId } = z.object({ policyId: z.string() }).parse(request.params);
     const row = await ctx.dbPort.get<{ id: string }>("SELECT id FROM model_policies WHERE id = ? AND org_id = ?", [policyId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "policy not found" });

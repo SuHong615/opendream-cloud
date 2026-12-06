@@ -5,15 +5,13 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
 import { parseJson, pageLimit } from "../lib/http";
-import { forbidden } from "../lib/errors";
+import { requirePermission } from "../services/authz";
 import { currentRequestId, parseInput, requireSession } from "./shared";
 
 export function registerAuditRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/audit-logs", async (request) => {
     const principal = await requireSession(ctx, request);
-    if (principal.role === "member" || principal.role === "viewer") {
-      throw forbidden("audit.read.org required", { permission: "audit.read.org" });
-    }
+    await requirePermission(ctx, request, principal, "audit.read.org", { type: "audit_log" });
     const query = parseInput(
       z.object({
         from: z.string().optional(),

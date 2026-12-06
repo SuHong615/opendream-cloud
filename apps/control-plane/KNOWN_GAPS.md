@@ -8,14 +8,29 @@
 | # | 偏差/例外 | 原因/影响 | 后续 |
 | --- | --- | --- | --- |
 | M1-01 | UUID 统一用 `text`（非 PG `uuid` 类型） | 与应用 `crypto.randomUUID()` 字符串零转换；策略用 `NULLIF(current_setting(...), '')` 而非 `::uuid` | 若 M2 要 DB 级 UUID 校验，再做在线 `USING` 转换 |
-| M1-02 | `users` 未启用 RLS | 全局身份表（DATA-MODEL §3.1 无租户键）；登录按 email 定位用户发生在 org 上下文之前 | M2：`id = app.user_id OR platform_admin` 策略 + security definer 登录函数 |
-| M1-03 | `outbox_events` 未启用 RLS | 内部事件总线；跨租户 publisher 必须扫描 pending；API 仍强制 `org_id = ?` | M2：publisher 独立 platform 连接/角色 |
+| M1-02 | `users` 未启用 RLS | 全局身份表（DATA-MODEL §3.1 无租户键）；登录按 email 定位用户发生在 org 上下文之前 | **M2 已完成**（M2-02）：身份级 RLS + security definer 登录函数 |
+| M1-03 | `outbox_events` 未启用 RLS | 内部事件总线；跨租户 publisher 必须扫描 pending；API 仍强制 `org_id = ?` | **M2 已完成**（M2-03）：tenant RLS + 平台 publisher 连接 |
 | M1-04 | 布尔标志沿用 `integer 0/1` | 保持现有路由/序列化兼容（openapi 字段不变） | M2 统一 boolean + 视图 |
 | M1-05 | 启动时不再写全局 `OPENCODE_CONFIG_OUT` | PG 下无跨租户启动上下文；改为模型中心变更时按 org 写 | M2：按租户预热 |
-| M1-06 | `sessions` 表仅建模，未接 Cookie/吊销 | 当前会话仍是签名 Cookie + 内存吊销 Set | M2：Redis/DB 会话 |
+| M1-06 | `sessions` 表仅建模，未接 Cookie/吊销 | 当前会话仍是签名 Cookie + 内存吊销 Set | **M2 已完成**（M2-10）：DB 会话 + `logout?all=1` + 自动吊销 |
 | M1-07 | 能力目录只有 repository CRUD，无 HTTP 端点 | openapi 1.1 未定义 capability 路径，M1 不新增契约面 | M2 由 arch 冻结 API 后再暴露 |
 | M1-08 | metrics 的跨租户 gauge 在 `opencode_app` 下为 0 | 运维指标需要 platform 连接；请求面仍按 RLS | M2：`DATABASE_METRICS_URL` / 专用 exporter |
 | M1-09 | `seedDev` 仅 SQLite 测试路径 | PG 环境由迁移里的系统 prompts/roles 与显式 API 配置提供；Mock provider seed 不再写入 PG | M2：PG seed job |
+
+## 0.1 P0-M2 变更、偏差与例外（身份与授权）
+
+| # | 偏差/例外 | 原因/影响 | 后续 |
+| --- | --- | --- | --- |
+| M2-01 | `OrgRole` 枚举增量扩为 6 角色（保留 M1 四值） | 产品 v0.2 §3 需要 `org_admin/team_admin/builder/operator/viewer/auditor`；旧库/旧会话仍可能读到 owner/admin/member，应用统一 canonicalRole 归一化 | 数据回填后可删除旧枚举值（需 ADR + openapi minor） |
+| M2-02 | `users` 启用身份级 RLS（self + 同 org 成员），并提供 `app_find_user_by_email` / `app_ensure_user` / `app_resolve_org_by_domain` SECURITY DEFINER 函数 | 登录/邀请发生在 org 上下文之前；直接放开 users 会跨租户读 email | 若平台需要全局用户检索，另建 platform 运维接口 |
+| M2-03 | `outbox_events` 启用 tenant RLS；publisher 使用 `DATABASE_PLATFORM_URL`（回退 `DATABASE_MIGRATION_URL`）BYPASSRLS 平台连接 | publisher 必须跨租户扫描 pending；应用连接不得跨租户 | 生产显式注入 `DATABASE_PLATFORM_URL`；无平台连接时退化为单租户 dev |
+| M2-04 | OIDC 仍是 `authorization_code`（未加 PKCE/JWKS/end-session） | M2 只做域名映射/JIT/每租户 IdP 配置；G-01 的 PKCE/JWKS 仍开放 | M3/M5 补 PKCE + JWKS + 登出 |
+| M2-05 | `org_idp_configs.client_secret_ref` 复用现有 secret-box（`v1.*`）存储，不接外部 KMS | 与 `services/model-providers` 的加密口径一致；列名保持冻结 | KMS/secret manager 接线 |
+| M2-06 | SCIM 只实现 ServiceProviderConfig/Users/Groups 的 core 子集；无 bulk/sort/etag；group→role 以 team displayName 匹配 `group_role_map.idp_group` | 满足 P0 停用/组→团队/组→角色权威源；复杂过滤由 IdP 侧收敛 | 按 IdP 实测补 filter/etag |
+| M2-07 | `auditor` 不分配任何 `workspace.read.*`；工作区元数据也不可见 | 冻结口径“auditor 不能读工作区内容”；审计只读经 audit/usage 端点 | 如需元数据审计，单列 `workspace.metadata.read` |
+| M2-08 | M2 新端点（switch/teams/SCIM/domains/IdP/SCIM tokens）未写进 openapi 1.1；仅在 `REGISTERED_ROUTES` + 契约 allowlist + `*-impl-routes*.json` 登记 | 冻结期只做增量；OrgRole 枚举已做增量扩值 | arch 评审后升 openapi minor |
+| M2-09 | 登录拒绝（未知域名 / 未验证邮箱）在无租户上下文写 `audit_logs(org_id NULL)` | 用 `platform_audit_insert` 窄策略（仅 `app.org_id` 为空时允许 org NULL INSERT）；租户内拒绝仍走 tenant policy | 后续可改独立 security-events stream |
+| M2-10 | 角色降级/IdP 变更会吊销该租户内会话；M1 内存 `REVOKED` Set 已删除 | `sessions` 表是吊销权威；多副本即时生效 | 会话/限流 Redis 化仍属 G-05 |
 
 ## 1. 契约例外（allowlist，非缺陷）
 
@@ -55,11 +70,11 @@
 
 | # | 缺口 | 影响 | 计划 |
 | --- | --- | --- | --- |
-| G-01 | 真实 OIDC（code+PKCE、JWKS、登出、group→role） | 仅 dev-login | G5：控制面唯一 RP（ADR-004） |
+| G-01 | 真实 OIDC（code+PKCE、JWKS、登出、group→role） | M2 已完成域名映射/JIT/每租户 IdP/组→角色；PKCE、JWKS 校验、end-session 仍未实现 | M3/M5 补 PKCE + JWKS + 登出 |
 | G-02 | 真实 LiteLLM `/key/*` + spend log | 虚拟 Key/用量为 mock（`litellm_keys` 落库、无对外调用） | G5：接 LiteLLM + 对账（ADR-013） |
 | G-03 | K8s Provisioner 运行（`K8sProvisioner` 仅编译） | 工作区为 Mock 状态机 | G5/kind：接 Operator，`ws-<orgId>` |
 | G-04 | ~~PostgreSQL + RLS~~（P0-M1 已完成：PG 原生迁移、FORCE RLS、复合外键、双租户矩阵） | 生产请求只走 PG；SQLite 仅测试 | 剩余：分区/多副本/平台运维连接 |
-| G-05 | Redis（会话/幂等/限流） | 会话 HMAC 无服务端吊销列表（logout 用内存 Set，多副本失效）；幂等仅表 | G5 |
+| G-05 | Redis（会话/幂等/限流） | M2 会话已落 `sessions` 表并支持吊销；Redis 仍只用于 outbox 锁，多副本会话/限流未 Redis 化 | G5 |
 | G-06 | ed25519 access-ticket | 当前 HMAC-HS256；claims 同构 | G5 换签名器 + JWKS（根路径） |
 | G-07 | Redis/SSE 实时事件 | 当前仅 `GET /workspaces/{id}/events` 历史，无 SSE | G5 |
 | G-08 | API Key 轮换（`POST /api-keys/{keyId}`） | 已实现创建/列表/吊销 | G5 |
@@ -67,7 +82,7 @@
 | G-10 | `model-policies` DELETE（provider PATCH/DELETE 已实现） | openapi 有、MVP 未实现 | G5 |
 | G-11 | 审计哈希链/OSS 锚定 | `audit_logs` append-only（应用层无 UPDATE/DELETE），无防篡改链 | G5（`audit_chain_heads`） |
 | G-12 | 用量采集（LiteLLM 回调/拉取/对账） | `usage_records` 可写可查，无真实 ingest | G5 |
-| G-13 | 多 org / teams / viewer 完整权限 | 单 personal org + owner；team 规则不匹配 | G5 |
+| G-13 | ~~多 org / teams / viewer 完整权限~~（P0-M2 已完成：6 角色表驱动权限、org 切换、teams API、SCIM/JIT） | 旧 M1 角色值经 canonicalRole 归一化 | 自定义角色编辑 UI（P1） |
 | G-14 | CSRF 双提交完整浏览器流 | API 已强制 `X-CSRF-Token`；控制台需接 `/auth/csrf` | G4 联调（web-console） |
 
 ## 3. 环境降级

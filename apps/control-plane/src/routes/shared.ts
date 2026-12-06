@@ -6,10 +6,11 @@ import { z } from "zod";
 import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import { badRequest, forbidden, unauthorized } from "../lib/errors";
-import { randomId, signCookie } from "../lib/crypto";
-import { clearCookie, parseCookies, requestIdOf, setCookie } from "../lib/http";
+import { signCookie } from "../lib/crypto";
+import { clearCookie, clientIp, parseCookies, requestIdOf, setCookie } from "../lib/http";
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE, SESSION_TTL_SECONDS } from "../lib/constants";
 import { requirePrincipal, requireSessionPrincipal } from "../services/auth";
+import { createDbSession } from "../services/sessions";
 import type { OrgRole } from "../lib/constants";
 
 export function parseInput<T>(schema: z.ZodType<T>, value: unknown, where = "body"): T {
@@ -30,12 +31,6 @@ export async function requireSession(ctx: AppContext, request: FastifyRequest): 
 /** Session or `Authorization: Bearer ock_...`; API-key lookups need the async DB port. */
 export async function requireAnyPrincipal(ctx: AppContext, request: FastifyRequest): Promise<Principal> {
   return requirePrincipal(ctx.env, ctx.dbPort, request);
-}
-
-export function requireRole(principal: Principal, roles: OrgRole[]): void {
-  if (!roles.includes(principal.role)) {
-    throw forbidden("Insufficient role", { required: roles, actual: principal.role });
-  }
 }
 
 /** API Key scope 校验（会话 principal scopes=["*"] 直接通过）。 */
@@ -59,14 +54,19 @@ export function requireCsrf(request: FastifyRequest, principal: Principal): void
   }
 }
 
-export function startSession(
+export async function startSession(
   ctx: AppContext,
   reply: FastifyReply,
-  input: { userId: string; orgId: string; role?: OrgRole },
-): { sid: string; csrfToken: string; expiresAt: number } {
-  const sid = randomId();
-  const csrfToken = randomId();
-  const expiresAt = Date.now() + SESSION_TTL_SECONDS * 1000;
+  input: { userId: string; orgId: string; role?: OrgRole; request?: FastifyRequest },
+): Promise<{ sid: string; csrfToken: string; expiresAt: number }> {
+  const session = await createDbSession(ctx.dbPort, {
+    orgId: input.orgId,
+    userId: input.userId,
+    ip: input.request ? clientIp(input.request) : null,
+    userAgent:
+      input.request && typeof input.request.headers["user-agent"] === "string" ? input.request.headers["user-agent"] : null,
+  });
+  const { sid, csrfToken, expiresAt } = session;
   const token = signCookie(ctx.env.SESSION_SECRET, {
     sub: input.userId,
     org: input.orgId,

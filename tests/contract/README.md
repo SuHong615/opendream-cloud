@@ -33,3 +33,15 @@ bun test tests/contract
 - 契约冻结后，实现与 openapi 不一致 → **实现改**；确需变更 → ADR → minor `1.1.0` → changelog → 通知 qa/backend/capability。
 - 本测试失败 = G4 不通过（契约破坏项按 P1 起，P0 端点缺失按 P0）。
 - 证据输出：`docs/05-delivery/evidence/g4/<runid>/contract.log` + diff 结果。
+
+## 5. P0-M2 增量端点登记
+
+P0-M2 新增的 identity/authorization 端点目前只做**增量登记**，不改冻结 openapi 的 path/字段/错误码
+（`OrgRole` 枚举已按 6 角色做增量扩值，旧 4 值保留）：
+
+- 清单：`tests/contract/m2-extensions.json`
+- 控制面契约 allowlist：`apps/control-plane/test/contract.test.ts` 的 `OPERATIONAL_EXCEPTIONS`
+- 路由快照：`docs/02-architecture/G-V5-impl-routes-baseline.json` / `G-V5-final-routes.json`
+- 端点：`/api/v1/auth/orgs/{orgId}/switch`、`/api/v1/teams*`、`/api/v1/orgs/{orgId}/{domains,idp,scim-tokens,group-role-map}`、`/scim/v2/*`
+
+登记项在 arch 评审后按 openapi minor 正式化；在此之前不得从 SDK 默认面暴露。

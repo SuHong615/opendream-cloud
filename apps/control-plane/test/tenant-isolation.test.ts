@@ -71,7 +71,7 @@ beforeAll(async () => {
     method: "POST",
     url: "/api/v1/organizations/current/members",
     headers: headers(tenantA),
-    payload: { email: `member-a-${crypto.randomUUID().slice(0, 8)}@example.com`, role: "member" },
+    payload: { email: `member-a-${crypto.randomUUID().slice(0, 8)}@example.com`, role: "builder" },
   });
   expect(memberResponse.statusCode).toBe(201);
   ids.member = (memberResponse.json() as { id: string }).id;

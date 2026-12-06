@@ -175,7 +175,7 @@ describe("M5 eval proxy / observability / organizations", () => {
       method: "POST",
       url: "/api/v1/organizations/current/members",
       headers: headers(session),
-      payload: { email: `member-${Date.now()}@example.com`, role: "member" },
+      payload: { email: `member-${Date.now()}@example.com`, role: "builder" },
     });
     expect(add.statusCode).toBe(201);
     const memberId = (add.json() as { member_id: string }).member_id;
@@ -183,10 +183,10 @@ describe("M5 eval proxy / observability / organizations", () => {
       method: "PATCH",
       url: `/api/v1/organizations/current/members/${memberId}`,
       headers: headers(session),
-      payload: { role: "admin" },
+      payload: { role: "team_admin" },
     });
     expect(patched.statusCode).toBe(200);
-    expect((patched.json() as { role: string }).role).toBe("admin");
+    expect((patched.json() as { role: string }).role).toBe("team_admin");
     const removed = await harness.app.inject({
       method: "DELETE",
       url: `/api/v1/organizations/current/members/${memberId}`,

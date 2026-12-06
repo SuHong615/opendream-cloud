@@ -112,7 +112,7 @@ describe("control-plane MCP registry/policy/audit", () => {
     const body = response.json() as { items: Array<{ id: string; org_id: string }> };
     expect(body.items[0]?.id).toBe("s1");
     expect(lastHubHeaders.org).toBe(session.orgId);
-    expect(lastHubHeaders.roles).toBe("owner");
+    expect(lastHubHeaders.roles).toBe("org_admin");
   });
 
   test("MCP-CP-02 写操作必须 CSRF，成功后写审计", async () => {
