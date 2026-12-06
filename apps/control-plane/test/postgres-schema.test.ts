@@ -11,13 +11,13 @@ if (!url) {
   console.warn("[pg-schema] TEST_POSTGRES_URL is not set; skipping PostgreSQL schema tests (set TEST_POSTGRES_URL=postgresql://...).");
 }
 
-test("SQLite→Postgres DDL 转换（legacy helper）", () => {
+test("SQLite to Postgres DDL conversion (legacy helper)", () => {
   expect(toPostgresSql("PRAGMA foreign_keys = ON;\nCREATE TABLE t (seq INTEGER PRIMARY KEY AUTOINCREMENT);")).toContain("BIGSERIAL PRIMARY KEY");
   expect(toPostgresSql("PRAGMA foreign_keys = ON;")).not.toContain("PRAGMA");
 });
 
-describe.skipIf(!url)("Postgres schema 迁移", () => {
-  test("PG-native 全量迁移可幂等执行，且所有 org_id 表启用强制 RLS", async () => {
+describe.skipIf(!url)("Postgres schema migration", () => {
+  test("PG-native full migration is idempotent and all tenant tables enforce RLS", async () => {
     const first = await migratePostgres(url!);
     const second = await migratePostgres(url!);
     expect(Array.isArray(first)).toBe(true);
@@ -26,6 +26,57 @@ describe.skipIf(!url)("Postgres schema 迁移", () => {
     const client = new Client({ connectionString: url! });
     await client.connect();
     try {
+      const tables = await client.query<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name",
+      );
+      const schemaTableNames = tables.rows.map((row) => row.table_name);
+      expect(schemaTableNames.length).toBeGreaterThanOrEqual(30);
+      console.log(`[pg-schema] public tables (${schemaTableNames.length}): ${schemaTableNames.join(", ")}`);
+
+      // Keep an explicit critical-table floor in addition to catalog-driven discovery,
+      // so a migration that drops a core table cannot pass just because the query returned fewer rows.
+      const expectedTables = [
+        "users",
+        "orgs",
+        "memberships",
+        "api_keys",
+        "workspaces",
+        "workspace_events",
+        "model_providers",
+        "models",
+        "model_policies",
+        "model_policy_rules",
+        "litellm_keys",
+        "audit_logs",
+        "usage_records",
+        "idempotency_keys",
+        "mcp_tool_policies",
+        "mcp_call_logs",
+        "org_quotas",
+        "prompts",
+        "desktop_pairings",
+        "desktop_devices",
+        "credentials",
+        "outbox_events",
+        "teams",
+        "team_members",
+        "team_quotas",
+        "team_policies",
+        "roles",
+        "role_permissions",
+        "sessions",
+        "capabilities",
+        "capability_grants",
+        "approvals",
+        "org_domains",
+        "org_idp_configs",
+        "group_role_map",
+        "scim_tokens",
+        "resource_acls",
+      ];
+      expect(expectedTables.length).toBeGreaterThanOrEqual(30);
+      for (const table of expectedTables) expect(schemaTableNames).toContain(table);
+
       // Catalog-driven drift gate: any new public table with an org_id column must have
       // ENABLE + FORCE RLS and at least one policy. capability_versions is picked up
       // automatically when the M3 migration is present.
@@ -68,7 +119,7 @@ describe.skipIf(!url)("Postgres schema 迁移", () => {
           : "[pg-schema] capability_versions: not installed (M3 branch only)",
       );
 
-      expect(tableNames.length).toBeGreaterThan(0);
+      expect(tableNames.length).toBeGreaterThanOrEqual(30);
       const rlsViolations = tenantTables.rows
         .filter((row) => !row.relrowsecurity || !row.relforcerowsecurity || row.policy_count === 0)
         .map(
@@ -76,6 +127,26 @@ describe.skipIf(!url)("Postgres schema 迁移", () => {
             `${row.table_name}: relrowsecurity=${row.relrowsecurity}, relforcerowsecurity=${row.relforcerowsecurity}, policies=${row.policy_count}`,
         );
       expect(rlsViolations).toEqual([]);
+
+      // users is global identity data and intentionally has no org_id, so it is not
+      // covered by the catalog-driven tenant-table query above.
+      const usersRls = await client.query<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>(`
+        SELECT cls.relrowsecurity, cls.relforcerowsecurity
+        FROM pg_class cls
+        JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+        WHERE ns.nspname = 'public'
+          AND cls.relname = 'users'
+          AND cls.relkind = 'r'
+      `);
+      expect(usersRls.rows).toEqual([{ relrowsecurity: true, relforcerowsecurity: true }]);
+
+      const columns = await client.query<{ table_name: string; column_name: string }>(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'team_id'",
+      );
+      const withTeam = new Set(columns.rows.map((row) => row.table_name));
+      for (const table of ["workspaces", "usage_records", "api_keys", "model_policies", "model_providers", "capabilities"]) {
+        expect(withTeam.has(table)).toBe(true);
+      }
 
       const roles = await client.query<{ rolname: string; rolbypassrls: boolean }>(
         "SELECT rolname, rolbypassrls FROM pg_roles WHERE rolname IN ('opencode_app','opencode_platform') ORDER BY rolname",

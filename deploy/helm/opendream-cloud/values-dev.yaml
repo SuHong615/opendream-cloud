@@ -1,0 +1,11 @@
+# Local development overlay for deploy/helm/opendream-cloud.
+# These insecure authentication switches must not be enabled by values.yaml or
+# any non-dev overlay. Install explicitly with:
+#   helm upgrade --install opendream-cloud deploy/helm/opendream-cloud \
+#     -f deploy/helm/opendream-cloud/values-dev.yaml
+global:
+  environment: dev
+controlPlane:
+  env:
+    ALLOW_DEV_LOGIN: "1"
+    OIDC_MOCK: "1"

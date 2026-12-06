@@ -18,7 +18,9 @@ controlPlane:
     limits: { cpu: 500m, memory: 512Mi }
   env:
     DESTROY_COOLDOWN_MIN: "5"
-    ALLOW_DEV_LOGIN: "1"
+    # Secure defaults. values-dev.yaml is the only Helm overlay allowed to enable these.
+    ALLOW_DEV_LOGIN: "0"
+    OIDC_MOCK: "0"
   existingSecret: control-plane-env
 
 operator:

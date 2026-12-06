@@ -1,3 +1,4 @@
+{{- include "opendream-cloud.validateAuthOverlay" . -}}
 {{- if .Values.controlPlane.enabled }}
 apiVersion: apps/v1
 kind: Deployment
