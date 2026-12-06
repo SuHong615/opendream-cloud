@@ -90,3 +90,15 @@
 - 无 Docker / 无 K8s 集群：G4 以 Mock Provisioner + `tsc` 编译 K8s 实现作为证据；真实部署 G7。
 - SQLite：`journal_mode=WAL`、`foreign_keys=ON`、`busy_timeout=5000`；**单副本**，禁止 HPA>1。
 - 生产 secret：`SESSION_SECRET`/`APIKEY_PEPPER`/`TICKET_SECRET` 必须显式注入（`NODE_ENV=production` 时 dev-login 禁用）。
+
+## 4. P0-M3 capability catalogue deviations and follow-ups
+
+- P0 capability assets stay in control-plane: capabilities + capability_versions + capability_grants live in PostgreSQL. skill-center / mcp-hub become the content owners only in P1. P1 satellites pull published versions through internal read-only endpoints instead of control-plane calling out to services.
+- Internal pull surface: GET /internal/capabilities/changes?since=<event_seq>&org=<org_id> returns published versions and content hashes in event_seq order; GET /internal/capabilities/:id/versions/:version returns the stored content. Both require the internal service token and filter strictly by org, so replaying a cursor is idempotent.
+- Grant subject scope: capability_grants.subject_type is limited to team | user. Org-wide visibility is expressed by capabilities.visibility = 'org' and never by a grant subject. Migration 0014 remaps legacy 'org' grants onto the tenant default team, audits and removes legacy 'role' grants, then narrows the CHECK constraint.
+- Authorization semantics: view = visibility or explicit grant; use = explicit grant or org visibility plus role capability.read; run = explicit grant only. Cross-tenant and cross-team denials return 404 and write audit rows (capability.grant.denied / authz.denied) so callers cannot probe other scopes.
+- Model policy resolution: tenant default -> team -> role -> user, ordered by priority with deny overriding allow. POST /api/v1/model-policies/:id/preview shares the same resolver as runtime so preview matches enforcement. model_providers may be bound at platform / org / team level; secrets still go through secret-box.
+- Cost attribution: usage aggregation reads usage_records.team_id, falling back to the tenant default team when it is NULL and flagging the resulting group unattributed. GET /api/v1/billing/attribution scopes team_admin to their team and auditor to the org; viewer is refused 403.
+- Role backfill: legacy owner/admin/member/viewer aliases normalize to org_admin/org_admin/builder/viewer. Backfills for memberships and usage_records.team_id are idempotent and safe to re-run; legacy values stay readable for one release.
+- Risks: capability_versions RLS depends on FORCE RLS plus the dynamic drift gate, so any new table must be added to the postgres-schema test key list. Grant mutations rely on listAdminTeamIds membership checks, so team membership changes must be audited. Model provider team bindings are limited to the tables added in M3; P1 provider ownership is still open.
+- M4 prerequisites: real usage ingest and reconciliation, capability publish -> satellite propagation observability, provider key rotation, and audit hash chaining (G-11) before enterprise sign-off.
