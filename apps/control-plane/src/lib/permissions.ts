@@ -2,4 +2,4 @@
 // Copyright 2026 suhong
 // Author: suhong
 /** Canonical role catalogue and permission matrix live in `@opendream-cloud/shared`. */
-export * from `@opendream-cloud/shared/permissions`;
+export * from "@opendream-cloud/shared/permissions";
