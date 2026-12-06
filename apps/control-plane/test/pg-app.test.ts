@@ -34,6 +34,25 @@ let dir: string;
 let tenantA: AuthSession;
 let tenantB: AuthSession;
 let workspaceId = "";
+let jitDomain = "";
+
+function cookieFrom(response: { headers: Record<string, unknown> }): string {
+  const raw = response.headers["set-cookie"];
+  const list = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? [raw] : [];
+  return list.map((item) => item.split(";")[0]!).join("; ");
+}
+
+async function mockOidcLogin(address: string): Promise<string> {
+  const start = await app.inject({ method: "GET", url: "/api/v1/auth/login?redirect=/workspaces" });
+  expect(start.statusCode).toBe(302);
+  const state = new URL(String(start.headers.location), "http://localhost").searchParams.get("state")!;
+  const authorize = await app.inject({ method: "GET", url: `/api/v1/auth/mock-authorize?state=${encodeURIComponent(state)}&email=${encodeURIComponent(address)}` });
+  expect(authorize.statusCode).toBe(302);
+  const callbackUrl = new URL(String(authorize.headers.location));
+  const callback = await app.inject({ method: "GET", url: `${callbackUrl.pathname}${callbackUrl.search}` });
+  expect(callback.statusCode).toBe(302);
+  return cookieFrom(callback);
+}
 
 async function admin<T>(fn: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ connectionString: adminUrl! });
@@ -62,6 +81,8 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
       DATABASE_URL: appUrl!,
       DATABASE_MIGRATION_URL: adminUrl!,
       ALLOW_DEV_LOGIN: "1",
+      OIDC_ENABLED: "1",
+      OIDC_MOCK: "1",
       SEED_DEV: "0",
       MOCK_PROVISION_MS: "5",
       DESTROY_COOLDOWN_MS: "40",
@@ -76,6 +97,15 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     await app.ready();
     tenantA = await devLogin(app, `pg-a-${crypto.randomUUID().slice(0, 8)}@example.com`);
     tenantB = await devLogin(app, `pg-b-${crypto.randomUUID().slice(0, 8)}@example.com`);
+    jitDomain = `pg-${crypto.randomUUID().slice(0, 8)}.example`;
+    await admin((client) =>
+      client.query("INSERT INTO org_domains (id, org_id, domain, verified_at, created_at) VALUES ($1, $2, $3, $4, $4)", [
+        crypto.randomUUID(),
+        tenantA.orgId,
+        jitDomain,
+        Date.now(),
+      ]),
+    );
   }, 120_000);
 
   afterAll(async () => {
@@ -149,5 +179,52 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     const items = (audit.json() as { items: Array<{ action: string; org_id: string }> }).items;
     expect(items.some((item) => item.action === "apikey.create")).toBe(true);
     expect(items.every((item) => item.org_id === tenantA.orgId)).toBe(true);
+  });
+
+  test("OIDC domain mapping + JIT runs under RLS and identity-level users policy", async () => {
+    const address = `pg-jit-${crypto.randomUUID().slice(0, 6)}@${jitDomain}`;
+    const cookie = await mockOidcLogin(address);
+    const me = await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie } });
+    expect(me.statusCode).toBe(200);
+    const body = me.json() as { active_org: { id: string; role: string }; user: { email: string } };
+    expect(body.user.email).toBe(address);
+    expect(body.active_org.id).toBe(tenantA.orgId);
+    expect(body.active_org.role).toBe("viewer");
+
+    const cross = await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie: tenantB.cookie } });
+    expect((cross.json() as { user: { email: string } }).user.email).not.toBe(address);
+  });
+
+  test("SCIM token auth + deactivation transaction runs under RLS", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${tenantA.orgId}/scim-tokens`,
+      headers: headers(tenantA),
+      payload: { label: "pg-scim" },
+    });
+    expect(created.statusCode).toBe(201);
+    const token = (created.json() as { plaintext: string }).plaintext;
+    const list = await app.inject({ method: "GET", url: "/scim/v2/Users", headers: { authorization: `Bearer ${token}` } });
+    expect(list.statusCode).toBe(200);
+    expect((list.json() as { totalResults: number }).totalResults).toBeGreaterThan(0);
+
+    const userName = `pg-scim-user-${crypto.randomUUID().slice(0, 6)}@example.com`;
+    const user = await app.inject({
+      method: "POST",
+      url: "/scim/v2/Users",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      payload: { userName, displayName: "PG SCIM", roles: [{ value: "builder" }] },
+    });
+    expect(user.statusCode).toBe(201);
+    const userId = (user.json() as { id: string }).id;
+    const session = await devLogin(app, userName);
+    const deactivated = await app.inject({
+      method: "PATCH",
+      url: `/scim/v2/Users/${userId}`,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      payload: { Operations: [{ op: "replace", path: "active", value: false }] },
+    });
+    expect(deactivated.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie: session.cookie } })).statusCode).toBe(401);
   });
 });

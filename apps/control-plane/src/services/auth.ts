@@ -8,18 +8,10 @@ import type { Principal, SessionPayload } from "../types";
 import { ApiError, unauthorized } from "../lib/errors";
 import { hashApiKey, verifyCookie } from "../lib/crypto";
 import { parseCookies } from "../lib/http";
-import type { OrgRole } from "../lib/constants";
+import { canonicalRole, type TenantRole } from "../lib/permissions";
 import type { FastifyRequest } from "fastify";
-
-const REVOKED = new Set<string>();
-
-export function revokeSession(sid: string): void {
-  REVOKED.add(sid);
-}
-
-export function isSessionRevoked(sid: string): boolean {
-  return REVOKED.has(sid);
-}
+import { validateDbSession } from "./sessions";
+import { findUserByEmail as findIdentityByEmail, ensureUser } from "./identity";
 
 export interface UserRecord {
   id: string;
@@ -31,15 +23,11 @@ export interface UserRecord {
 
 export interface MembershipRecord {
   org_id: string;
-  role: OrgRole;
+  role: string;
 }
 
 export async function findUserByEmail(db: DatabasePort, email: string): Promise<UserRecord | undefined> {
-  return (
-    (await db.get<UserRecord>("SELECT id, email, display_name, status, created_at FROM users WHERE email = ?", [
-      email.toLowerCase(),
-    ])) ?? undefined
-  );
+  return findIdentityByEmail(db, email);
 }
 
 export async function findUserById(db: DatabasePort, id: string): Promise<UserRecord | undefined> {
@@ -50,9 +38,14 @@ export async function findUserById(db: DatabasePort, id: string): Promise<UserRe
 
 export async function findMembership(db: DatabasePort, orgId: string, userId: string): Promise<MembershipRecord | undefined> {
   return (
-    (await db.get<MembershipRecord>(
-      "SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'",
-      [orgId, userId],
+    (await db.withTenant(
+      orgId,
+      (tx) =>
+        tx.get<MembershipRecord>("SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'", [
+          orgId,
+          userId,
+        ]),
+      { userId },
     )) ?? undefined
   );
 }
@@ -69,13 +62,58 @@ export async function firstMembership(db: DatabasePort, userId: string): Promise
   );
 }
 
-/** dev-login / OIDC：幂等创建 user + personal org + owner membership（同时建默认 team）。 */
+export async function findUserInOrg(db: DatabasePort, orgId: string, userId: string): Promise<UserRecord | undefined> {
+  return (
+    (await db.withTenant(
+      orgId,
+      (tx) => tx.get<UserRecord>("SELECT id, email, display_name, status, created_at FROM users WHERE id = ?", [userId]),
+      { userId },
+    )) ?? undefined
+  );
+}
+
+export async function listMembershipsWithOrgs(
+  db: DatabasePort,
+  orgId: string,
+  userId: string,
+): Promise<Array<{ org_id: string; role: string; slug: string; name: string }>> {
+  return db.runWithScope({ orgId, userId }, () =>
+    db.all<{ org_id: string; role: string; slug: string; name: string }>(
+      `SELECT m.org_id, m.role, o.slug, o.name FROM memberships m JOIN orgs o ON o.id = m.org_id
+       WHERE m.user_id = ? AND m.status = 'active' ORDER BY m.created_at`,
+      [userId],
+    ),
+  );
+}
+
+export async function findOrgSummary(
+  db: DatabasePort,
+  orgId: string,
+  userId: string,
+): Promise<{ id: string; slug: string; name: string } | undefined> {
+  return (
+    (await db.withTenant(
+      orgId,
+      (tx) => tx.get<{ id: string; slug: string; name: string }>("SELECT id, slug, name FROM orgs WHERE id = ?", [orgId]),
+      { userId },
+    )) ?? undefined
+  );
+}
+
+function effectiveRole(role: string): TenantRole {
+  return canonicalRole(role) ?? "viewer";
+}
+
+/**
+ * dev-login only (`ALLOW_DEV_LOGIN=1`, never production): idempotently creates a personal org
+ * with an `org_admin` membership and default team. OIDC never calls this path.
+ */
 export async function ensureDevIdentity(
   db: DatabasePort,
   email: string,
-): Promise<{ user: UserRecord; org: { id: string; slug: string; name: string }; role: OrgRole }> {
+): Promise<{ user: UserRecord; org: { id: string; slug: string; name: string }; role: TenantRole }> {
   const normalized = email.trim().toLowerCase();
-  const existing = await findUserByEmail(db, normalized);
+  const existing = await findIdentityByEmail(db, normalized);
   if (existing) {
     const membership = await firstMembership(db, existing.id);
     if (!membership) throw new ApiError({ code: "forbidden", message: "user has no active organization" });
@@ -85,8 +123,10 @@ export async function ensureDevIdentity(
       { userId: existing.id },
     );
     if (!org) throw new ApiError({ code: "internal_error", message: "organization missing" });
-    await db.run("UPDATE users SET last_login_at = ? WHERE id = ?", [Date.now(), existing.id]);
-    return { user: existing, org, role: membership.role };
+    await db.withTenant(membership.org_id, (tx) => tx.run("UPDATE users SET last_login_at = ? WHERE id = ?", [Date.now(), existing.id]), {
+      userId: existing.id,
+    });
+    return { user: existing, org, role: effectiveRole(membership.role) };
   }
 
   const now = Date.now();
@@ -97,16 +137,13 @@ export async function ensureDevIdentity(
   await db.withTenant(
     orgId,
     async (tx) => {
-      await tx.run(
-        "INSERT INTO users (id, email, display_name, locale, status, last_login_at, created_at) VALUES (?, ?, ?, 'zh-CN', 'active', ?, ?)",
-        [userId, normalized, displayName, now, now],
-      );
+      await ensureUser(tx, { id: userId, email: normalized, displayName, now });
       await tx.run(
         "INSERT INTO orgs (id, slug, name, kind, plan, data_region, status, created_at) VALUES (?, ?, ?, 'personal', 'free', 'cn-hangzhou', 'active', ?)",
         [orgId, slug, `${displayName} workspace`, now],
       );
       await tx.run(
-        "INSERT INTO memberships (id, org_id, user_id, role, status, joined_at, created_at) VALUES (?, ?, ?, 'owner', 'active', ?, ?)",
+        "INSERT INTO memberships (id, org_id, user_id, role, status, joined_at, created_at) VALUES (?, ?, ?, 'org_admin', 'active', ?, ?)",
         [crypto.randomUUID(), orgId, userId, now, now],
       );
       // P0-M1 invariant: every org has exactly one default team; new tenants create it eagerly.
@@ -122,9 +159,9 @@ export async function ensureDevIdentity(
     },
     { userId },
   );
-  const user = await findUserById(db, userId);
+  const user = await findUserInOrg(db, orgId, userId);
   if (!user) throw new ApiError({ code: "internal_error", message: "user creation failed" });
-  return { user, org: { id: orgId, slug, name: `${displayName} workspace` }, role: "owner" };
+  return { user, org: { id: orgId, slug, name: `${displayName} workspace` }, role: "org_admin" };
 }
 
 export function parseSession(env: Env, cookieHeader: string | undefined): SessionPayload | undefined {
@@ -134,32 +171,33 @@ export function parseSession(env: Env, cookieHeader: string | undefined): Sessio
   const payload = verifyCookie<SessionPayload>(env.SESSION_SECRET, token);
   if (!payload) return undefined;
   if (typeof payload.exp !== "number" || payload.exp <= Date.now()) return undefined;
-  if (typeof payload.sid !== "string" || REVOKED.has(payload.sid)) return undefined;
+  if (typeof payload.sid !== "string") return undefined;
   return payload;
 }
 
 /**
- * Session principal is derived from the signed cookie, then revalidated against memberships
- * and users (DB is the source of truth for role; DATA-MODEL §3.1). The payload role is only
- * a fallback for very old cookies and is never trusted ahead of the DB.
+ * Session principal is derived from the signed cookie, then revalidated against the `sessions`
+ * row (revocation authority) and memberships/users. The payload role is never trusted ahead of
+ * the DB; legacy M1 role names are normalized to the six P0-M2 roles.
  */
 export async function requireSessionPrincipal(env: Env, db: DatabasePort, request: FastifyRequest): Promise<Principal> {
   const payload = parseSession(env, request.headers.cookie);
   if (!payload) throw unauthorized("Session missing or expired");
-  const membership = await db.runWithScope({ orgId: payload.org, userId: payload.sub }, () =>
-    db.get<MembershipRecord>(
-      "SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'",
-      [payload.org, payload.sub],
-    ),
-  );
+  const session = await validateDbSession(db, payload);
+  if (!session) throw unauthorized("Session expired or revoked");
+  const membership = await findMembership(db, payload.org, payload.sub);
   if (!membership) throw unauthorized("Session organization is no longer accessible");
-  const user = await db.get<UserRecord>("SELECT id, email, display_name, status, created_at FROM users WHERE id = ?", [payload.sub]);
+  const user = await db.withTenant(
+    payload.org,
+    (tx) => tx.get<UserRecord>("SELECT id, email, display_name, status, created_at FROM users WHERE id = ?", [payload.sub]),
+    { userId: payload.sub },
+  );
   if (!user || user.status !== "active") throw unauthorized("Account is not active");
   return {
     kind: "session",
     userId: payload.sub,
     orgId: payload.org,
-    role: membership.role,
+    role: effectiveRole(membership.role),
     scopes: ["*"],
     sessionId: payload.sid,
   };
@@ -203,7 +241,11 @@ export async function authenticateApiKey(env: Env, db: DatabasePort, plaintext: 
   if (hashApiKey(env.APIKEY_PEPPER, plaintext) !== row.key_hash) throw unauthorized("Invalid API key");
   const membership = await db.withTenant(
     row.org_id,
-    (tx) => tx.get<MembershipRecord>("SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'", [row.org_id, row.user_id]),
+    (tx) =>
+      tx.get<MembershipRecord>("SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'", [
+        row.org_id,
+        row.user_id,
+      ]),
     { userId: row.user_id },
   );
   if (!membership) throw unauthorized("API key owner is not a member");
@@ -216,7 +258,7 @@ export async function authenticateApiKey(env: Env, db: DatabasePort, plaintext: 
     kind: "api_key",
     userId: row.user_id,
     orgId: row.org_id,
-    role: membership.role,
+    role: effectiveRole(membership.role),
     scopes: stringArray(row.scopes),
     apiKeyId: row.id,
   };

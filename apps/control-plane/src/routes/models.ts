@@ -14,7 +14,8 @@ import { auditFromRequest } from "../services/audit";
 import { listEnabledModels, jsonArray, resolvePolicy, serializeModel, serializePolicy, type PolicyRuleInput } from "../services/policy";
 import { MODEL_PROVIDER_PRESETS, dbKind, effectiveKind, findPreset } from "../services/model-presets";
 import { writeOpencodeConfig, previewOpencodeConfig } from "../services/opencode-config";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
+import { hasPermission, requirePermission } from "../services/authz";
 
 const providerKind = z.string().min(1).max(32);
 
@@ -47,7 +48,7 @@ const ruleSchema = z.object({
   effect: z.enum(["allow", "deny"]),
   subject_type: z.enum(["user", "team", "role", "org"]),
   subject_id: z.string().uuid().nullish(),
-  subject_role: z.enum(["owner", "admin", "member", "viewer"]).nullish(),
+  subject_role: z.enum(["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]).nullish(),
   model_id: z.string().uuid().nullish(),
   provider_id: z.string().uuid().nullish(),
   limits: z.record(z.unknown()).nullish(),
@@ -405,7 +406,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/api/v1/model-providers", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const body = parseInput(createProviderSchema, request.body ?? {});
     const apiKey = body.api_key ?? body.credentials?.api_key;
     const existing = await ctx.dbPort.get<{ id: string }>(
@@ -461,7 +462,10 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.patch("/api/v1/model-providers/:providerId", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", {
+      type: "model_provider",
+      id: (request.params as { providerId?: string }).providerId ?? null,
+    });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const body = parseInput(updateProviderSchema, request.body ?? {});
     let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
@@ -515,7 +519,10 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.delete("/api/v1/model-providers/:providerId", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", {
+      type: "model_provider",
+      id: (request.params as { providerId?: string }).providerId ?? null,
+    });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const models = await modelsOfProvider(ctx.dbPort, provider.id);
@@ -549,7 +556,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/api/v1/model-providers/:providerId/test", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const result = await testProvider(ctx, request, provider, "test", principal.orgId);
@@ -568,7 +575,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/api/v1/model-providers/:providerId/sync", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     const provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     return testProvider(ctx, request, provider, "sync", principal.orgId);
@@ -577,7 +584,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/api/v1/model-providers/:providerId/activate", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_provider" });
     const params = parseInput(z.object({ providerId: z.string().uuid() }), request.params, "params");
     let provider = await requireAccessibleProvider(ctx.dbPort, principal, params.providerId);
     const now = Date.now();
@@ -615,7 +622,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   // ---------------- config preview（G4 model-center）
   app.get("/api/v1/model-config/preview", async (request) => {
     const principal = await requireSession(ctx, request);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.credential.manage", { type: "model_config" });
     // 与下发文件同构；apiKey 已脱敏（明文仅存在于 OPENCODE_CONFIG_OUT 写盘文件）
     return previewOpencodeConfig(ctx, principal.orgId);
   });
@@ -624,7 +631,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get("/api/v1/models", async (request) => {
     const principal = await requireSession(ctx, request);
     const resolved = await resolvePolicy(ctx.dbPort, principal);
-    const isAdmin = principal.role === "owner" || principal.role === "admin";
+    const isAdmin = await hasPermission(ctx, principal, "model.catalog.read.all");
     const query = parseInput(
       z.object({ capability: z.string().optional(), enabled: z.enum(["true", "false"]).optional() }),
       request.query ?? {},
@@ -646,7 +653,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
     const model = (await listEnabledModels(ctx.dbPort, principal.orgId)).find((item) => item.id === params.modelId);
     if (!model) throw notFound("Model not found");
     const resolved = await resolvePolicy(ctx.dbPort, principal);
-    const isAdmin = principal.role === "owner" || principal.role === "admin";
+    const isAdmin = await hasPermission(ctx, principal, "model.catalog.read.all");
     if (!isAdmin && !resolved.allowedModelIds.has(model.id)) throw notFound("Model not found");
     return serializeModel(model, true);
   });
@@ -665,7 +672,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.post("/api/v1/model-policies", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.policy.manage", { type: "model_policy" });
     const body = parseInput(createPolicySchema, request.body ?? {});
     const now = Date.now();
     const id = randomId();
@@ -714,7 +721,10 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
   app.put("/api/v1/model-policies/:policyId", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.policy.manage", {
+      type: "model_policy",
+      id: (request.params as { policyId?: string }).policyId ?? null,
+    });
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
     const body = parseInput(replacePolicySchema, request.body ?? {});
     const row = await policyRow(ctx.dbPort, principal.orgId, params.policyId);
@@ -753,7 +763,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: AppContext): void
 
   app.post("/api/v1/model-policies/:policyId/preview", async (request) => {
     const principal = await requireSession(ctx, request);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "model.policy.manage", { type: "model_policy" });
     const params = parseInput(z.object({ policyId: z.string().uuid() }), request.params, "params");
     await policyRow(ctx.dbPort, principal.orgId, params.policyId);
     const resolved = await resolvePolicy(ctx.dbPort, principal);

@@ -15,6 +15,9 @@ import { MockProvisioner } from "./provisioner/mock";
 import type { Provisioner } from "./provisioner/types";
 import { mockHookTransition, registerWorkspaceRoutes } from "./routes/workspaces";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerIdentityAdminRoutes } from "./routes/identity";
+import { registerScimRoutes } from "./routes/scim";
+import { registerTeamRoutes } from "./routes/teams";
 import { registerApiKeyRoutes } from "./routes/api-keys";
 import { registerModelRoutes } from "./routes/models";
 import { registerMcpRoutes } from "./routes/mcp";
@@ -51,9 +54,49 @@ export interface BuildOptions {
 
 export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: "POST", path: "/api/v1/auth/dev-login" },
+  { method: "GET", path: "/api/v1/auth/login" },
+  { method: "GET", path: "/api/v1/auth/callback" },
+  { method: "GET", path: "/api/v1/auth/mock-authorize" },
+  { method: "POST", path: "/api/v1/auth/refresh" },
+  { method: "POST", path: "/api/v1/auth/orgs/:orgId/switch" },
   { method: "GET", path: "/api/v1/me" },
   { method: "POST", path: "/api/v1/auth/logout" },
   { method: "GET", path: "/api/v1/auth/csrf" },
+  // P0-M2 tenant identity administration (IdP / domains / SCIM tokens / group mapping)
+  { method: "GET", path: "/api/v1/orgs/:orgId/domains" },
+  { method: "POST", path: "/api/v1/orgs/:orgId/domains" },
+  { method: "POST", path: "/api/v1/orgs/:orgId/domains/:domainId/verify" },
+  { method: "DELETE", path: "/api/v1/orgs/:orgId/domains/:domainId" },
+  { method: "GET", path: "/api/v1/orgs/:orgId/idp" },
+  { method: "PUT", path: "/api/v1/orgs/:orgId/idp" },
+  { method: "DELETE", path: "/api/v1/orgs/:orgId/idp" },
+  { method: "GET", path: "/api/v1/orgs/:orgId/scim-tokens" },
+  { method: "POST", path: "/api/v1/orgs/:orgId/scim-tokens" },
+  { method: "POST", path: "/api/v1/orgs/:orgId/scim-tokens/:tokenId/rotate" },
+  { method: "DELETE", path: "/api/v1/orgs/:orgId/scim-tokens/:tokenId" },
+  { method: "GET", path: "/api/v1/orgs/:orgId/group-role-map" },
+  { method: "PUT", path: "/api/v1/orgs/:orgId/group-role-map/:idpGroup" },
+  { method: "DELETE", path: "/api/v1/orgs/:orgId/group-role-map/:idpGroup" },
+  // P0-M2 teams HTTP API (M1 created the tables only)
+  { method: "GET", path: "/api/v1/teams" },
+  { method: "POST", path: "/api/v1/teams" },
+  { method: "PATCH", path: "/api/v1/teams/:teamId" },
+  { method: "DELETE", path: "/api/v1/teams/:teamId" },
+  { method: "GET", path: "/api/v1/teams/:teamId/members" },
+  { method: "POST", path: "/api/v1/teams/:teamId/members" },
+  { method: "DELETE", path: "/api/v1/teams/:teamId/members/:userId" },
+  // P0-M2 SCIM 2.0 provisioning
+  { method: "GET", path: "/scim/v2/ServiceProviderConfig" },
+  { method: "GET", path: "/scim/v2/Users" },
+  { method: "POST", path: "/scim/v2/Users" },
+  { method: "GET", path: "/scim/v2/Users/:userId" },
+  { method: "PATCH", path: "/scim/v2/Users/:userId" },
+  { method: "DELETE", path: "/scim/v2/Users/:userId" },
+  { method: "GET", path: "/scim/v2/Groups" },
+  { method: "POST", path: "/scim/v2/Groups" },
+  { method: "GET", path: "/scim/v2/Groups/:groupId" },
+  { method: "PATCH", path: "/scim/v2/Groups/:groupId" },
+  { method: "DELETE", path: "/scim/v2/Groups/:groupId" },
   { method: "GET", path: "/api/v1/api-keys" },
   { method: "POST", path: "/api/v1/api-keys" },
   { method: "DELETE", path: "/api/v1/api-keys/:keyId" },
@@ -329,6 +372,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
 
   registerHealthRoutes(app, ctx);
   registerAuthRoutes(app, ctx);
+  registerIdentityAdminRoutes(app, ctx);
+  registerScimRoutes(app, ctx);
+  registerTeamRoutes(app, ctx);
   registerApiKeyRoutes(app, ctx);
   registerModelRoutes(app, ctx);
   registerMcpRoutes(app, ctx);

@@ -16,6 +16,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().optional(),
   /** 迁移/回填专用连接（opencode_platform，BYPASSRLS）；缺省回退 DATABASE_URL。 */
   DATABASE_MIGRATION_URL: z.string().optional(),
+  /** outbox publisher 专用平台连接（BYPASSRLS）；缺省回退 DATABASE_MIGRATION_URL。 */
+  DATABASE_PLATFORM_URL: z.string().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** 仅测试/本地 SQLite 回退使用；PG 模式下忽略。 */
   DATABASE_PATH: z.string().default(".data/control-plane.sqlite"),
@@ -60,7 +62,8 @@ const envSchema = z.object({
   // 生产/默认关闭；只有显式 ALLOW_DEV_LOGIN=1 的本地/测试环境才开启。
   ALLOW_DEV_LOGIN: booleanish.default(false),
   OIDC_ENABLED: booleanish.default(false),
-  OIDC_MOCK: booleanish.default(true),
+  // 生产默认关闭；只有显式 OIDC_MOCK=1 的本地/测试环境才启用模拟 IdP。
+  OIDC_MOCK: booleanish.default(false),
   OIDC_ISSUER: z.string().url().optional(),
   OIDC_CLIENT_ID: z.string().optional(),
   OIDC_CLIENT_SECRET: z.string().optional(),
@@ -109,6 +112,9 @@ export function loadEnv(input: NodeJS.ProcessEnv = process.env): Env {
   }
   if (parsed.data.NODE_ENV === "production" && parsed.data.ALLOW_DEV_LOGIN) {
     throw new Error("ALLOW_DEV_LOGIN must be disabled in production");
+  }
+  if (parsed.data.NODE_ENV === "production" && parsed.data.OIDC_MOCK) {
+    throw new Error("OIDC_MOCK must be disabled in production");
   }
   return parsed.data;
 }

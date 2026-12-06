@@ -12,7 +12,7 @@ info:
     \ 20）。响应 `{\"items\":[...],\"next_cursor\":\"...\"}`，\n`next_cursor` 为 `null` 表示结束。默认**不返回** `total`；需要总数时显式 `?include_total=true`（成本更高，仅管理页使用）。\n\
     \n## 幂等\n写操作（POST/PATCH/PUT）接受 `Idempotency-Key` 头（建议 UUIDv7）。相同 key + 相同请求体在 24h 内返回首次结果\n（重放时带 `Idempotency-Replayed:\
     \ true`）；相同 key + 不同请求体返回 `409 idempotency_conflict`。\n**工作区创建、应用发布、评测提交必须携带。**\n\n## 时间与金额\n时间统一 RFC 3339 UTC（`2026-11-04T02:00:00Z`）。金额为\
-    \ USD 十进制字符串（`\"0.01230000\"`），避免浮点误差；\ntoken 计数为整数。\n\n## 权限\n组织角色：`owner` > `admin` > `member` > `viewer`。资源级覆盖：工作区\
+    \ USD 十进制字符串（`\"0.01230000\"`），避免浮点误差；\ntoken 计数为整数。\n\n## 权限\n组织角色（P0-M2 六角色）：`org_admin`、`team_admin`、`builder`、`operator`、`viewer`、`auditor`；\nM1 旧值 `owner`/`admin`/`member`/`viewer` 仍可读，应用内归一化为新角色（owner/admin→org_admin、member→builder、viewer→viewer）。\n资源级覆盖：工作区\
     \ owner、应用分享 ACL、MCP 绑定。\n未认证 → `401 unauthorized`；已认证但无权限 → `403 forbidden`；资源不存在或不可见 → `404 not_found`（避免存在性探测）。\n\n\
     ## 契约状态：FROZEN（2026-11-04，G5 前冻结）\n本文件是 SDK/契约定稿源。冻结后变更流程：**先 ADR → 升 minor 版本（1.1.0）→ 更新 `docs/02-architecture/README.md\
     \ §5.1` changelog → 通知 qa/platform-backend/capability-centers**。\nG4 MVP 为实现子集（约 30 端点），G5 起实现全部公开端点。`x-p2-deferred` 列出\
@@ -6353,6 +6353,12 @@ components:
       - admin
       - member
       - viewer
+      - org_admin
+      - team_admin
+      - builder
+      - operator
+      - auditor
+      description: P0-M2 six tenant roles; legacy M1 values remain accepted for online migration.
     CreateOrgRequest:
       type: object
       required:

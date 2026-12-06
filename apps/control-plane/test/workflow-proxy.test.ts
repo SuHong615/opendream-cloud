@@ -60,7 +60,7 @@ describe("control-plane workflow / digital-human 门面", () => {
     expect((response.json() as { items: Array<{ path: string }> }).items[0]?.path).toBe("/api/v1/workflows");
     expect(wfHeaders.org).toBe(session.orgId);
     expect(wfHeaders.user).toBe(session.userId);
-    expect(wfHeaders.roles).toBe("owner");
+    expect(wfHeaders.roles).toBe("org_admin");
   });
 
   test("WF-PROXY-02 写操作 CSRF + 审计；204 透传", async () => {

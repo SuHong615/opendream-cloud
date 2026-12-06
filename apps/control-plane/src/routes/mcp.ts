@@ -8,7 +8,8 @@ import { ApiError, badRequest, forbidden } from "../lib/errors";
 import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import { auditFromRequest } from "../services/audit";
-import { currentRequestId, parseInput, requireCsrf, requireRole, requireSession } from "./shared";
+import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
+import { requirePermission } from "../services/authz";
 import { McpTicketSigner } from "../lib/mcp-ticket";
 
 interface HubResponse {
@@ -56,7 +57,13 @@ async function proxy(
   const principal = await requireSession(ctx, request);
   if (options.write) {
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    const pathname = new URL(request.url, "http://control-plane.local").pathname;
+    const permission = pathname.endsWith("/publish")
+      ? "mcp.publish"
+      : pathname.endsWith("/submit-review")
+        ? "mcp.submit"
+        : "mcp.manage";
+    await requirePermission(ctx, request, principal, permission, { type: "mcp_server" });
   }
   const result = await hubFetch(ctx, request, principal);
   if (options.write) {
@@ -89,7 +96,7 @@ const policyRuleSchema = z.object({
   effect: z.enum(["allow", "deny"]),
   subject_type: z.enum(["org", "role", "user", "team", "workspace", "app"]).nullable().optional(),
   subject_id: z.string().nullable().optional(),
-  subject_role: z.enum(["owner", "admin", "member", "viewer"]).nullable().optional(),
+  subject_role: z.enum(["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]).nullable().optional(),
   constraints: z
     .object({
       rpm: z.number().int().positive().optional(),
@@ -263,7 +270,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
   const toolPolicyPut = async (request: FastifyRequest) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
-    requireRole(principal, ["owner", "admin"]);
+    await requirePermission(ctx, request, principal, "mcp.manage", { type: "mcp_server" });
     const params = parseInput(z.object({ serverId: z.string().min(1) }), request.params, "params");
     const body = parseInput(replacePolicySchema, request.body ?? {});
     const now = Date.now();
@@ -342,9 +349,7 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: AppContext): void {
   // ---------------- MCP 调用审计（control-plane 唯一写入方）
   app.get("/api/v1/mcp-call-logs", async (request) => {
     const principal = await requireSession(ctx, request);
-    if (principal.role === "member" || principal.role === "viewer") {
-      throw forbidden("audit.read.org required");
-    }
+    await requirePermission(ctx, request, principal, "audit.read.org", { type: "mcp_call_log" });
     const query = parseInput(
       z.object({
         server_id: z.string().optional(),

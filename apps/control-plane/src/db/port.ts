@@ -25,6 +25,8 @@ export interface TenantScope {
   deviceTokenHash?: string;
   /** 桌面配对码 bootstrap：只允许按 code hash 定位 desktop_pairings 行。 */
   pairingCodeHash?: string;
+  /** SCIM Bearer token bootstrap：只允许按 token hash 定位 scim_tokens 行。 */
+  scimTokenHash?: string;
   /** 已绑定的事务连接（withTenant 内部使用）。 */
   client?: PoolClient;
 }
@@ -83,6 +85,12 @@ function pgSql(sql: string): string {
 export class SqlitePort implements DatabasePort {
   readonly dialect = "sqlite" as const;
   private readonly db: Database;
+  /**
+   * SQLite has one connection. Several concurrent requests can interleave async work inside a
+   * transaction, so transaction entry is serialized; otherwise a second BEGIN fails with
+   * "cannot start a transaction within a transaction". Production (PostgreSQL) uses a pool.
+   */
+  private tail: Promise<void> = Promise.resolve();
   constructor(path: string) {
     this.db = new Database(path, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
@@ -99,15 +107,22 @@ export class SqlitePort implements DatabasePort {
     return { changes: result.changes };
   }
   async transaction<T>(fn: (tx: DatabasePort) => Promise<T>): Promise<T> {
-    this.db.exec("BEGIN");
-    try {
-      const result = await fn(this);
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    const run = this.tail.then(async () => {
+      this.db.exec("BEGIN");
+      try {
+        const result = await fn(this);
+        this.db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
   async withTenant<T>(_orgId: string, fn: (tx: DatabasePort) => Promise<T>): Promise<T> {
     return this.transaction(fn);
@@ -139,8 +154,15 @@ export class PostgresPort implements DatabasePort {
   }
   private async applyScope(client: PoolClient, scope: TenantScope): Promise<void> {
     await client.query(
-      "SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true), set_config('app.api_key_prefix', $3, true), set_config('app.device_token_hash', $4, true), set_config('app.pairing_code_hash', $5, true)",
-      [scope.orgId ?? "", scope.userId ?? "", scope.apiKeyPrefix ?? "", scope.deviceTokenHash ?? "", scope.pairingCodeHash ?? ""],
+      "SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true), set_config('app.api_key_prefix', $3, true), set_config('app.device_token_hash', $4, true), set_config('app.pairing_code_hash', $5, true), set_config('app.scim_token_hash', $6, true)",
+      [
+        scope.orgId ?? "",
+        scope.userId ?? "",
+        scope.apiKeyPrefix ?? "",
+        scope.deviceTokenHash ?? "",
+        scope.pairingCodeHash ?? "",
+        scope.scimTokenHash ?? "",
+      ],
     );
   }
   private async withConnection<T>(run: (executor: Pool | PoolClient) => Promise<T>): Promise<T> {
@@ -148,7 +170,13 @@ export class PostgresPort implements DatabasePort {
     const scope = currentTenantScope();
     if (scope?.client) return run(scope.client);
     const hasScope = Boolean(
-      scope && (scope.orgId || scope.userId || scope.apiKeyPrefix || scope.deviceTokenHash || scope.pairingCodeHash),
+      scope &&
+        (scope.orgId ||
+          scope.userId ||
+          scope.apiKeyPrefix ||
+          scope.deviceTokenHash ||
+          scope.pairingCodeHash ||
+          scope.scimTokenHash),
     );
     if (!hasScope) return run(this.pool!);
     const client = await this.pool!.connect();
@@ -185,7 +213,15 @@ export class PostgresPort implements DatabasePort {
     const client = await this.pool!.connect();
     try {
       await client.query("BEGIN");
-      if (scope && (scope.orgId || scope.userId || scope.apiKeyPrefix || scope.deviceTokenHash || scope.pairingCodeHash)) {
+      if (
+        scope &&
+        (scope.orgId ||
+          scope.userId ||
+          scope.apiKeyPrefix ||
+          scope.deviceTokenHash ||
+          scope.pairingCodeHash ||
+          scope.scimTokenHash)
+      ) {
         await this.applyScope(client, scope);
       }
       const tx = new PostgresPort("", client);

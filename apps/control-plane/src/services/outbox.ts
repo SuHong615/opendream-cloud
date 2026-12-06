@@ -3,6 +3,7 @@
 // Author: suhong
 import { connect, JSONCodec, type NatsConnection } from "nats";
 import type { AppContext } from "../context";
+import { isPostgresUrl, PostgresPort, type DatabasePort } from "../db/port";
 import { randomId } from "../lib/crypto";
 import { closeRedis, getRedis, withRedisLock } from "./redis";
 
@@ -16,7 +17,22 @@ interface OutboxRow {
 
 let timer: ReturnType<typeof setInterval> | undefined;
 let connection: NatsConnection | undefined;
+let platformPort: DatabasePort | undefined;
 const codec = JSONCodec();
+
+/**
+ * P0-M2: `outbox_events` is tenant-RLS protected for `opencode_app`. The publisher scans pending
+ * events across tenants, so it uses a dedicated BYPASSRLS platform connection
+ * (`DATABASE_PLATFORM_URL`, falling back to `DATABASE_MIGRATION_URL`). Without one (SQLite tests /
+ * single-tenant dev) the request port is used.
+ */
+function publisherPort(ctx: AppContext): DatabasePort {
+  if (!ctx.postgres) return ctx.dbPort;
+  const url = ctx.env.DATABASE_PLATFORM_URL ?? ctx.env.DATABASE_MIGRATION_URL;
+  if (!url || !isPostgresUrl(url)) return ctx.dbPort;
+  if (!platformPort) platformPort = new PostgresPort(url);
+  return platformPort;
+}
 
 /** 与业务写在同一事务中的事件入队（PostgreSQL 使用 dbPort）。 */
 export async function enqueueOutbox(ctx: AppContext, topic: string, payload: Record<string, unknown>, orgId?: string | null): Promise<string> {
@@ -58,25 +74,26 @@ async function ensureConnection(ctx: AppContext): Promise<NatsConnection | null>
 }
 
 async function publishOne(ctx: AppContext, row: OutboxRow): Promise<void> {
-  const claimed = await ctx.dbPort.run("UPDATE outbox_events SET status = 'publishing' WHERE id = ? AND status = 'pending'", [row.id]);
+  const db = publisherPort(ctx);
+  const claimed = await db.run("UPDATE outbox_events SET status = 'publishing' WHERE id = ? AND status = 'pending'", [row.id]);
   if (claimed.changes === 0) return;
   const nc = await ensureConnection(ctx);
   try {
     if (!nc) {
       // 本地无 NATS：保留事件但标记为 published-local，避免无限重试；接入 NATS 后可重放。
-      await ctx.dbPort.run(
-        "UPDATE outbox_events SET status = 'published', published_at = ?, last_error = 'nats_disabled' WHERE id = ?",
-        [Date.now(), row.id],
-      );
+      await db.run("UPDATE outbox_events SET status = 'published', published_at = ?, last_error = 'nats_disabled' WHERE id = ?", [
+        Date.now(),
+        row.id,
+      ]);
       return;
     }
     nc.publish(row.topic, codec.encode({ id: row.id, org_id: row.org_id, topic: row.topic, ...payloadOf(row.payload) }));
-    await ctx.dbPort.run("UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?", [Date.now(), row.id]);
+    await db.run("UPDATE outbox_events SET status = 'published', published_at = ? WHERE id = ?", [Date.now(), row.id]);
   } catch (error) {
     const attempts = row.attempts + 1;
     const failed = attempts >= 10;
     const backoff = Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
-    await ctx.dbPort.run("UPDATE outbox_events SET status = ?, attempts = ?, available_at = ?, last_error = ? WHERE id = ?", [
+    await db.run("UPDATE outbox_events SET status = ?, attempts = ?, available_at = ?, last_error = ? WHERE id = ?", [
       failed ? "failed" : "pending",
       attempts,
       Date.now() + backoff,
@@ -93,11 +110,12 @@ export async function drainOutbox(ctx: AppContext): Promise<number> {
 }
 
 async function drainRows(ctx: AppContext): Promise<number> {
+  const db = publisherPort(ctx);
   // 恢复长时间停留在 publishing 的事件（进程崩溃）
-  await ctx.dbPort.run("UPDATE outbox_events SET status = 'pending' WHERE status = 'publishing' AND available_at < ?", [
+  await db.run("UPDATE outbox_events SET status = 'pending' WHERE status = 'publishing' AND available_at < ?", [
     Date.now() - 60_000,
   ]);
-  const rows = await ctx.dbPort.all<OutboxRow>(
+  const rows = await db.all<OutboxRow>(
     "SELECT id, org_id, topic, payload, attempts FROM outbox_events WHERE status = 'pending' AND available_at <= ? ORDER BY created_at LIMIT 50",
     [Date.now()],
   );
@@ -118,5 +136,7 @@ export async function stopOutboxPublisher(): Promise<void> {
   timer = undefined;
   if (connection && !connection.isClosed()) await connection.drain().catch(() => undefined);
   connection = undefined;
+  if (platformPort) await platformPort.close().catch(() => undefined);
+  platformPort = undefined;
   await closeRedis();
 }

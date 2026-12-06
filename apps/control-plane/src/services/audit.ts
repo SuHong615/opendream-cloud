@@ -84,12 +84,14 @@ export function auditFromRequest(
     outcome: "success" | "denied" | "error";
     orgId?: string | null;
     detail?: Record<string, unknown>;
+    /** Non-session callers (SCIM service token, internal jobs) can name their actor. */
+    actor?: { type: "user" | "service" | "system"; id?: string | null };
   },
 ): void {
   const audit: AuditInput = {
     orgId: input.orgId ?? input.principal?.orgId ?? null,
-    actorType: input.principal ? "user" : "system",
-    actorId: input.principal?.userId ?? null,
+    actorType: input.actor?.type ?? (input.principal ? "user" : "system"),
+    actorId: input.actor ? (input.actor.id ?? null) : (input.principal?.userId ?? null),
     actorIp: clientIp(input.request),
     userAgent: typeof input.request.headers["user-agent"] === "string" ? input.request.headers["user-agent"] : null,
     action: input.action,

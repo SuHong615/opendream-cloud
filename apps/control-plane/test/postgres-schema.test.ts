@@ -62,6 +62,12 @@ describe.skipIf(!url)("Postgres schema 迁移", () => {
         "capabilities",
         "capability_grants",
         "approvals",
+        // P0-M2 additions
+        "org_domains",
+        "org_idp_configs",
+        "group_role_map",
+        "scim_tokens",
+        "resource_acls",
       ];
       for (const table of expected) {
         if (!names.has(table)) throw new Error(`missing table: ${table}; have: ${[...names].sort().join(",")}`);
@@ -82,13 +88,26 @@ describe.skipIf(!url)("Postgres schema 迁移", () => {
         { rolname: "opencode_platform", rolbypassrls: true },
       ]);
       const rls = await client.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
-        "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname IN ('workspaces','memberships','teams','capability_grants','approvals')",
+        "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname IN ('workspaces','memberships','teams','capability_grants','approvals','org_domains','org_idp_configs','group_role_map','scim_tokens','resource_acls','users','outbox_events')",
       );
-      expect(rls.rows.length).toBe(5);
+      expect(rls.rows.length).toBe(12);
       for (const row of rls.rows) {
         expect(row.relrowsecurity).toBe(true);
         expect(row.relforcerowsecurity).toBe(true);
       }
+      const functions = await client.query<{ proname: string }>(
+        "SELECT proname FROM pg_proc WHERE proname IN ('app_resolve_org_by_domain','app_find_user_by_email','app_ensure_user')",
+      );
+      expect(functions.rows.map((row) => row.proname).sort()).toEqual([
+        "app_ensure_user",
+        "app_find_user_by_email",
+        "app_resolve_org_by_domain",
+      ]);
+      const seededRoles = await client.query<{ key: string }>(
+        "SELECT key FROM roles WHERE org_id IS NULL AND key = ANY($1::text[]) ORDER BY key",
+        [["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"]],
+      );
+      expect(seededRoles.rows.map((row) => row.key)).toEqual(["auditor", "builder", "operator", "org_admin", "team_admin", "viewer"]);
     } finally {
       await client.end();
     }

@@ -1070,5 +1070,137 @@
   {
     "method": "PUT",
     "path": "/internal/mcp/servers/{x}/tool-policy"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/orgs/{x}/switch"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/domains"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/domains"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/domains/{x}/verify"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/domains/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/scim-tokens"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/scim-tokens"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/scim-tokens/{x}/rotate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/scim-tokens/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/group-role-map"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/teams"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/teams"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/teams/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/teams/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/teams/{x}/members"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/teams/{x}/members"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/teams/{x}/members/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/ServiceProviderConfig"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Users"
+  },
+  {
+    "method": "POST",
+    "path": "/scim/v2/Users"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Users/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/scim/v2/Users/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/scim/v2/Users/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Groups"
+  },
+  {
+    "method": "POST",
+    "path": "/scim/v2/Groups"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Groups/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/scim/v2/Groups/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/scim/v2/Groups/{x}"
   }
 ]
