@@ -21,6 +21,10 @@ controlPlane:
     # Secure defaults. values-dev.yaml is the only Helm overlay allowed to enable these.
     ALLOW_DEV_LOGIN: "0"
     OIDC_MOCK: "0"
+  # Existing Secret keys must include DATABASE_URL, DATABASE_MIGRATION_URL,
+  # DATABASE_PLATFORM_URL, SESSION_SECRET, APIKEY_PEPPER, TICKET_SECRET,
+  # MEMORY_API_KEY and MODEL_SECRET_KEY. Inject them from KMS/ESO/Vault;
+  # production startup rejects dev defaults and requires MODEL_SECRET_KEY >= 32 chars.
   existingSecret: control-plane-env
 
 operator:

@@ -46,5 +46,7 @@ export function maskSecret(plaintext: string | null | undefined): string | null 
 
 /** 用同一个 secret 对旧数据解密；失败时返回 null（由调用方降级/报错）。 */
 export function secretKeyFor(env: { MODEL_SECRET_KEY?: string; SESSION_SECRET: string }): string {
+  // Keep the local-development fallback for compatibility. Production startup rejects any missing MODEL_SECRET_KEY,
+  // so customer provider credentials can never fall back to the public development SESSION_SECRET.
   return env.MODEL_SECRET_KEY ?? env.SESSION_SECRET;
 }

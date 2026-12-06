@@ -6,12 +6,15 @@ metadata:
   name: control-plane-env
   namespace: opencode-system
 type: Opaque
+# ACK demo credentials only; production must inject all secrets from KMS/ESO/Vault.
 stringData:
   DATABASE_URL: "postgresql://opencode_app:change-me@postgres:5432/opencode"
   DATABASE_MIGRATION_URL: "postgresql://opencode_platform:change-me@postgres:5432/opencode"
   SESSION_SECRET: "ack-demo-session-secret-please-change"
   APIKEY_PEPPER: "ack-demo-apikey-pepper-please-change"
   TICKET_SECRET: "ack-demo-ticket-secret-please-change"
+  MEMORY_API_KEY: "ack-demo-memory-api-key-please-change"
+  MODEL_SECRET_KEY: "ack-demo-model-encryption-key-please-change-32"
 ---
 apiVersion: apps/v1
 kind: Deployment

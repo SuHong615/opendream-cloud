@@ -85,11 +85,17 @@
 | G-13 | ~~多 org / teams / viewer 完整权限~~（P0-M2 已完成：6 角色表驱动权限、org 切换、teams API、SCIM/JIT） | 旧 M1 角色值经 canonicalRole 归一化 | 自定义角色编辑 UI（P1） |
 | G-14 | CSRF 双提交完整浏览器流 | API 已强制 `X-CSRF-Token`；控制台需接 `/auth/csrf` | G4 联调（web-console） |
 
+## 2.1 P0-S0 安全基线遗留（P1）
+
+| # | 缺口 | 原因/影响 | 后续 |
+| --- | --- | --- | --- |
+| S0-01 | 内部调用尚未票据化（P1 前置） | memory-service Bearer、MCP internal token 与 capability `INTERNAL_SERVICE_TOKEN` 只用于服务间认证，不能作为用户身份或租户来源；用户门面已只信任 `requireSession` 且忽略客户端 `x-oc-*` | P1 设计短期、可审计、按调用方和租户约束的内部调用票据，替换共享 token 后再接入内部调用 |
+
 ## 3. 环境降级
 
 - 无 Docker / 无 K8s 集群：G4 以 Mock Provisioner + `tsc` 编译 K8s 实现作为证据；真实部署 G7。
 - SQLite：`journal_mode=WAL`、`foreign_keys=ON`、`busy_timeout=5000`；**单副本**，禁止 HPA>1。
-- 生产 secret：`SESSION_SECRET`/`APIKEY_PEPPER`/`TICKET_SECRET` 必须显式注入（`NODE_ENV=production` 时 dev-login 禁用）。
+- 生产 secret：`SESSION_SECRET`/`APIKEY_PEPPER`/`TICKET_SECRET`/`MEMORY_API_KEY` 必须显式注入且不得使用代码默认值；`MODEL_SECRET_KEY` 必须显式注入且至少 32 字符（`NODE_ENV=production` 时 dev-login 禁用）。
 
 ## 4. P0-M3 capability catalogue deviations and follow-ups
 

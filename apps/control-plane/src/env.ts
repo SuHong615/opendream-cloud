@@ -7,6 +7,14 @@ const booleanish = z
   .union([z.boolean(), z.enum(["1", "0", "true", "false"])])
   .transform((v) => (typeof v === "boolean" ? v : v === "1" || v === "true"));
 
+/** Development-only fallbacks. Production startup rejects every value below. */
+export const DEV_DEFAULT_SECRETS = {
+  SESSION_SECRET: "dev-session-secret-change-in-production",
+  APIKEY_PEPPER: "dev-apikey-pepper-change-in-production",
+  TICKET_SECRET: "dev-ticket-secret-change-in-production",
+  MEMORY_API_KEY: "local-memory-key",
+} as const;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   HOST: z.string().default("127.0.0.1"),
@@ -21,9 +29,9 @@ const envSchema = z.object({
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
   /** 仅测试/本地 SQLite 回退使用；PG 模式下忽略。 */
   DATABASE_PATH: z.string().default(".data/control-plane.sqlite"),
-  SESSION_SECRET: z.string().min(16).default("dev-session-secret-change-in-production"),
-  APIKEY_PEPPER: z.string().min(16).default("dev-apikey-pepper-change-in-production"),
-  TICKET_SECRET: z.string().min(16).default("dev-ticket-secret-change-in-production"),
+  SESSION_SECRET: z.string().min(16).default(DEV_DEFAULT_SECRETS.SESSION_SECRET),
+  APIKEY_PEPPER: z.string().min(16).default(DEV_DEFAULT_SECRETS.APIKEY_PEPPER),
+  TICKET_SECRET: z.string().min(16).default(DEV_DEFAULT_SECRETS.TICKET_SECRET),
   /** 模型供应商 API Key 加密密钥；缺省从 SESSION_SECRET 派生。 */
   MODEL_SECRET_KEY: z.string().min(16).optional(),
   /** 模型供应商 /models 连通性测试超时（毫秒）。 */
@@ -51,7 +59,7 @@ const envSchema = z.object({
   EVAL_CENTER_URL: z.string().url().default("http://eval-center:4102"),
   /** v3 memory/experience 服务（公开 /api/v1/memories*、/experiences* 门面）。 */
   MEMORY_URL: z.string().url().default("http://memory-service:4107"),
-  MEMORY_API_KEY: z.string().min(8).default("local-memory-key"),
+  MEMORY_API_KEY: z.string().min(8).default(DEV_DEFAULT_SECRETS.MEMORY_API_KEY),
   /** hub → control-plane 内部调用（call-logs:batch）共享 token。 */
   MCP_INTERNAL_TOKEN: z.string().min(8).optional(),
   /**
@@ -120,6 +128,24 @@ export function loadEnv(input: NodeJS.ProcessEnv = process.env): Env {
   }
   if (parsed.data.NODE_ENV === "production" && parsed.data.OIDC_MOCK) {
     throw new Error("OIDC_MOCK must be disabled in production");
+  }
+  if (parsed.data.NODE_ENV === "production") {
+    const defaultSecretNames = (Object.keys(DEV_DEFAULT_SECRETS) as Array<keyof typeof DEV_DEFAULT_SECRETS>).filter(
+      (key) => parsed.data[key] === DEV_DEFAULT_SECRETS[key],
+    );
+    if (defaultSecretNames.length > 0) {
+      throw new Error(
+        `production must not use development default secrets: ${defaultSecretNames.join(", ")}; inject unique values from an external Secret/KMS`,
+      );
+    }
+    if (!parsed.data.MODEL_SECRET_KEY) {
+      throw new Error(
+        "MODEL_SECRET_KEY is required in production: model provider API keys must not be encrypted with the public SESSION_SECRET fallback; inject a unique secret of at least 32 characters",
+      );
+    }
+    if (parsed.data.MODEL_SECRET_KEY.length < 32) {
+      throw new Error("MODEL_SECRET_KEY must be at least 32 characters in production");
+    }
   }
   return parsed.data;
 }
