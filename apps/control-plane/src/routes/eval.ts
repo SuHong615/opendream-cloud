@@ -61,6 +61,9 @@ async function proxyEval(ctx: AppContext, request: FastifyRequest, reply: ProxyR
   }
   if (response.status === 204) return reply.code(204).send();
   const body = await response.json().catch(() => null);
+  if (response.status >= 500 && body === null) {
+    throw new ApiError({ code: "upstream_error", status: 502, message: "eval-center service unavailable" });
+  }
   return reply.code(response.status).send(body);
 }
 

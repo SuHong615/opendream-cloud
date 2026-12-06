@@ -76,25 +76,37 @@ export async function listMembershipsWithOrgs(
   db: DatabasePort,
   orgId: string,
   userId: string,
-): Promise<Array<{ org_id: string; role: string; slug: string; name: string }>> {
+): Promise<Array<{ org_id: string; role: string; slug: string; name: string; plan: string }>> {
   return db.runWithScope({ orgId, userId }, () =>
-    db.all<{ org_id: string; role: string; slug: string; name: string }>(
-      `SELECT m.org_id, m.role, o.slug, o.name FROM memberships m JOIN orgs o ON o.id = m.org_id
+    db.all<{ org_id: string; role: string; slug: string; name: string; plan: string }>(
+      `SELECT m.org_id, m.role, o.slug, o.name, o.plan FROM memberships m JOIN orgs o ON o.id = m.org_id
        WHERE m.user_id = ? AND m.status = 'active' ORDER BY m.created_at`,
       [userId],
     ),
   );
 }
 
+export async function orgEntitlements(
+  db: DatabasePort,
+  orgId: string,
+  userId: string,
+): Promise<{ max_workspaces: number; features: string[] }> {
+  const quota = await db.withTenant(
+    orgId,
+    (tx) => tx.get<{ workspaces: number }>("SELECT workspaces FROM org_quotas WHERE org_id = ?", [orgId]),
+    { userId },
+  );
+  return { max_workspaces: Number(quota?.workspaces ?? 10), features: [] };
+}
 export async function findOrgSummary(
   db: DatabasePort,
   orgId: string,
   userId: string,
-): Promise<{ id: string; slug: string; name: string } | undefined> {
+): Promise<{ id: string; slug: string; name: string; plan: string } | undefined> {
   return (
     (await db.withTenant(
       orgId,
-      (tx) => tx.get<{ id: string; slug: string; name: string }>("SELECT id, slug, name FROM orgs WHERE id = ?", [orgId]),
+      (tx) => tx.get<{ id: string; slug: string; name: string; plan: string }>("SELECT id, slug, name, plan FROM orgs WHERE id = ?", [orgId]),
       { userId },
     )) ?? undefined
   );
@@ -111,7 +123,7 @@ function effectiveRole(role: string): TenantRole {
 export async function ensureDevIdentity(
   db: DatabasePort,
   email: string,
-): Promise<{ user: UserRecord; org: { id: string; slug: string; name: string }; role: TenantRole }> {
+): Promise<{ user: UserRecord; org: { id: string; slug: string; name: string; plan: string }; role: TenantRole }> {
   const normalized = email.trim().toLowerCase();
   const existing = await findIdentityByEmail(db, normalized);
   if (existing) {
@@ -119,7 +131,7 @@ export async function ensureDevIdentity(
     if (!membership) throw new ApiError({ code: "forbidden", message: "user has no active organization" });
     const org = await db.withTenant(
       membership.org_id,
-      (tx) => tx.get<{ id: string; slug: string; name: string }>("SELECT id, slug, name FROM orgs WHERE id = ?", [membership.org_id]),
+      (tx) => tx.get<{ id: string; slug: string; name: string; plan: string }>("SELECT id, slug, name, plan FROM orgs WHERE id = ?", [membership.org_id]),
       { userId: existing.id },
     );
     if (!org) throw new ApiError({ code: "internal_error", message: "organization missing" });
@@ -161,7 +173,7 @@ export async function ensureDevIdentity(
   );
   const user = await findUserInOrg(db, orgId, userId);
   if (!user) throw new ApiError({ code: "internal_error", message: "user creation failed" });
-  return { user, org: { id: orgId, slug, name: `${displayName} workspace` }, role: "org_admin" };
+  return { user, org: { id: orgId, slug, name: `${displayName} workspace`, plan: "free" }, role: "org_admin" };
 }
 
 export function parseSession(env: Env, cookieHeader: string | undefined): SessionPayload | undefined {

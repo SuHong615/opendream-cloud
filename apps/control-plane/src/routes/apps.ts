@@ -34,6 +34,9 @@ async function proxyApp(ctx: AppContext, request: FastifyRequest, reply: { code:
     throw new ApiError({ code: "upstream_error", status: 502, message: "app-center unavailable" });
   }
   const body = await response.json().catch(() => null);
+  if (response.status >= 500 && body === null) {
+    throw new ApiError({ code: "upstream_error", status: 502, message: "app-center unavailable" });
+  }
   return reply.code(response.status).send(body);
 }
 

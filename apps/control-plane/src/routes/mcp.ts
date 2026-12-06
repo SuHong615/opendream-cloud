@@ -45,6 +45,9 @@ async function hubFetch(ctx: AppContext, request: FastifyRequest, principal: Pri
     throw new ApiError({ code: "upstream_error", status: 502, message: "mcp-hub unavailable" });
   }
   const body = response.status === 204 ? null : await response.json().catch(() => null);
+  if (response.status >= 500 && body === null) {
+    throw new ApiError({ code: "upstream_error", status: 502, message: "mcp-hub unavailable" });
+  }
   return { status: response.status, body };
 }
 

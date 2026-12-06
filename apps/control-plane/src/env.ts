@@ -85,6 +85,8 @@ const envSchema = z.object({
   CONSOLE_BASE_URL: z.string().url().default("http://localhost:3000"),
   PUBLIC_API_URL: z.string().url().default("http://localhost:4000"),
   METRICS_TOKEN: z.string().min(8).optional(),
+  /** 内部 usage ingest 路由 Bearer token（P0-M2.5）。 */
+  USAGE_INGEST_TOKEN: z.string().min(8).optional(),
   S3_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default("us-east-1"),
   S3_BUCKET: z.string().optional(),

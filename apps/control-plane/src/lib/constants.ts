@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
-/** 契约常量（与 packages/shared/src/constants.ts、openapi.yaml 对齐；MVP 内联以避免跨包依赖） */
+import { TENANT_ROLES, type TenantRole } from "@opendream-cloud/shared/permissions";
+
+/** 契约常量；角色与权限矩阵的唯一来源是 packages/shared。 */
 export const API_PREFIX = "/api/v1";
 export const API_KEY_PREFIX = "ock_";
 export const SESSION_COOKIE = "__Host-oc_session";
@@ -20,8 +22,8 @@ export const CONTROL_PLANE_PORT = 4000;
  * P0-M2 tenant roles. Legacy M1 values (owner/admin/member/viewer) are normalized by
  * `canonicalRole()` in lib/permissions.ts for old sessions / DB rows.
  */
-export const ORG_ROLES = ["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"] as const;
-export type OrgRole = (typeof ORG_ROLES)[number];
+export const ORG_ROLES = TENANT_ROLES;
+export type OrgRole = TenantRole;
 
 export const WORKSPACE_STATES = [
   "provisioning",
@@ -82,3 +84,4 @@ export const ERROR_REASONS = [
   "tenant_context_missing",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
+

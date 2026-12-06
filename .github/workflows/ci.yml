@@ -48,11 +48,24 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Workspace typechecks
+        run: |
+          bun run --cwd apps/control-plane typecheck
+          bun run --cwd apps/console typecheck
+          for dir in services/*; do
+            if [ -f "$dir/package.json" ] && grep -q '"typecheck"' "$dir/package.json"; then
+              bun run --cwd "$dir" typecheck
+            fi
+          done
+
       - name: License / author check
         run: bun run check:license
 
       - name: Unit / contract tests
         run: bun run test
+
+      - name: All workspace tests
+        run: bun run test:all
 
       - name: Control-plane PostgreSQL RLS / backfill / app-under-RLS
         working-directory: apps/control-plane

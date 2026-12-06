@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./constants";
+import { TENANT_ROLES } from "./permissions";
 
 export const zUlid = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/, "expected ULID");
 export const zUuid = z.string().uuid();
@@ -15,7 +16,7 @@ export const zOrgId = zUuid;
 export const zUserId = zUuid;
 
 /** 组织角色：owner > admin > member > viewer */
-export const zOrgRole = z.enum(["owner", "admin", "member", "viewer"]);
+export const zOrgRole = z.enum(TENANT_ROLES);
 export type OrgRole = z.infer<typeof zOrgRole>;
 
 /** 工作区状态（9 态，唯一权威 = workspaces.state） */
@@ -104,3 +105,4 @@ export const zHealth = z.object({
   checks: z.record(z.enum(["ok", "degraded", "down"])).optional(),
 });
 export type Health = z.infer<typeof zHealth>;
+

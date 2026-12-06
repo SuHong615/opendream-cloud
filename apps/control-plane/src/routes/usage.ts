@@ -20,8 +20,31 @@ import {
   usageScopeFilter,
   type UsageGroupBy,
 } from "../services/usage";
+import { ingestUsage } from "../services/usage";
 import { currentRequestId, parseInput, requireAnyPrincipal, requireScope } from "./shared";
 
+const usageIngestSchema = z.object({
+  org_id: z.string().uuid(),
+  request_id: z.string().min(1).max(200),
+  team_id: z.string().uuid().nullish(),
+  workspace_id: z.string().uuid().nullish(),
+  user_id: z.string().uuid().nullish(),
+  api_key_id: z.string().uuid().nullish(),
+  provider_id: z.string().min(1).max(200).nullish(),
+  model_id: z.string().min(1).max(200).nullish(),
+  litellm_alias: z.string().min(1).max(200).nullish(),
+  tokens_input: z.number().int().nonnegative().optional(),
+  tokens_output: z.number().int().nonnegative().optional(),
+  tokens_reasoning: z.number().int().nonnegative().optional(),
+  tokens_cache_read: z.number().int().nonnegative().optional(),
+  tokens_cache_write: z.number().int().nonnegative().optional(),
+  cost_usd: z.union([z.string(), z.number()]).optional(),
+  currency: z.string().min(3).max(8).optional(),
+  latency_ms: z.number().int().nonnegative().nullish(),
+  status: z.string().min(1).max(32).optional(),
+  error_code: z.string().max(120).nullish(),
+  occurred_at: z.number().int().nonnegative().optional(),
+});
 function parseRange(fromInput: string | undefined, toInput: string | undefined): { from: number; to: number } {
   const from = fromInput ? Date.parse(fromInput) : Date.now() - 24 * 60 * 60 * 1000;
   const to = toInput ? Date.parse(toInput) : Date.now();
@@ -36,6 +59,23 @@ function utcMonthStart(now = new Date()): number {
 }
 
 export function registerUsageRoutes(app: FastifyInstance, ctx: AppContext): void {
+  /**
+   * Internal runtime usage ingest (P0-M2.5). The external LiteLLM callback is still TODO;
+   * this endpoint is the real write path and keeps every usage row team-attributed.
+   */
+  app.post("/api/v1/usage/ingest", async (request, reply) => {
+    const configured = ctx.env.USAGE_INGEST_TOKEN;
+    if (!configured) {
+      throw new ApiError({ code: "forbidden", status: 403, message: "usage ingest is not configured" });
+    }
+    const authorization = request.headers.authorization ?? "";
+    if (authorization !== `Bearer ${configured}`) {
+      throw new ApiError({ code: "unauthorized", status: 401, message: "invalid usage ingest token" });
+    }
+    const body = parseInput(usageIngestSchema, request.body ?? {});
+    const result = await ingestUsage(ctx.dbPort, body);
+    return reply.code(result.duplicate ? 200 : 201).send(result);
+  });
   app.get("/api/v1/usage", async (request) => {
     const principal = await requireAnyPrincipal(ctx, request);
     requireScope(principal, "usage:read");

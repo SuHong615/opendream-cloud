@@ -3,4 +3,6 @@
 // Author: suhong
 export * from "./constants";
 export * from "./errors";
+export * from "./permissions";
 export * from "./types";
+

@@ -4,6 +4,8 @@
 import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import type { DatabasePort } from "../db/port";
+import { ApiError } from "../lib/errors";
+import { randomId } from "../lib/crypto";
 import { hasPermission } from "./authz";
 
 /**
@@ -297,4 +299,230 @@ export function serializeAggregate(agg: UsageAggregate) {
 export async function countOrgUsage(db: DatabasePort, orgId: string): Promise<number> {
   const row = await db.get<{ c: number | string }>("SELECT COUNT(*) AS c FROM usage_records WHERE org_id = ?", [orgId]);
   return Number(row?.c ?? 0);
+}
+
+/**
+ * Minimal runtime usage ingest (P0-M2.5).
+ *
+ * TODO(P0-M3): wire the external LiteLLM/OpenAI-compatible callback to this service once the
+ * gateway callback contract lands. Until then `POST /api/v1/usage/ingest` is the real internal
+ * write path and keeps every row attributable.
+ */
+export interface UsageIngestInput {
+  org_id: string;
+  request_id: string;
+  team_id?: string | null;
+  workspace_id?: string | null;
+  user_id?: string | null;
+  api_key_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  litellm_alias?: string | null;
+  tokens_input?: number;
+  tokens_output?: number;
+  tokens_reasoning?: number;
+  tokens_cache_read?: number;
+  tokens_cache_write?: number;
+  cost_usd?: string | number;
+  currency?: string;
+  latency_ms?: number | null;
+  status?: string;
+  error_code?: string | null;
+  occurred_at?: number;
+}
+
+export interface UsageIngestResult {
+  id: string;
+  org_id: string;
+  request_id: string;
+  team_id: string;
+  unattributed: boolean;
+  duplicate: boolean;
+}
+
+interface ExistingUsageRow {
+  id: string;
+  org_id: string;
+  team_id: string | null;
+  unattributed: number | boolean | null;
+}
+
+async function resolveTeamId(db: DatabasePort, input: UsageIngestInput): Promise<{ teamId: string; unattributed: boolean }> {
+  if (input.team_id) {
+    const team = await db.get<{ id: string }>(
+      "SELECT id FROM teams WHERE org_id = ? AND id = ?",
+      [input.org_id, input.team_id],
+    );
+    if (!team) {
+      throw new ApiError({
+        code: "validation_failed",
+        status: 400,
+        message: "team_id does not belong to org_id",
+        details: { field: "team_id", reason: "team_org_mismatch" },
+      });
+    }
+    if (input.workspace_id) {
+      const workspace = await db.get<{ id: string; team_id: string | null }>(
+        "SELECT id, team_id FROM workspaces WHERE org_id = ? AND id = ? AND deleted_at IS NULL",
+        [input.org_id, input.workspace_id],
+      );
+      if (!workspace) {
+        throw new ApiError({
+          code: "validation_failed",
+          status: 400,
+          message: "workspace_id does not belong to org_id",
+          details: { field: "workspace_id", reason: "workspace_org_mismatch" },
+        });
+      }
+      if (workspace.team_id && workspace.team_id !== input.team_id) {
+        throw new ApiError({
+          code: "validation_failed",
+          status: 400,
+          message: "team_id does not match the workspace team",
+          details: { field: "team_id", reason: "attribution_mismatch" },
+        });
+      }
+    }
+    return { teamId: team.id, unattributed: false };
+  }
+
+  if (input.workspace_id) {
+    const workspace = await db.get<{ id: string; team_id: string | null }>(
+      "SELECT id, team_id FROM workspaces WHERE org_id = ? AND id = ? AND deleted_at IS NULL",
+      [input.org_id, input.workspace_id],
+    );
+    if (!workspace) {
+      throw new ApiError({
+        code: "validation_failed",
+        status: 400,
+        message: "workspace_id does not belong to org_id",
+        details: { field: "workspace_id", reason: "workspace_org_mismatch" },
+      });
+    }
+    if (workspace.team_id) return { teamId: workspace.team_id, unattributed: false };
+  }
+
+  const fallback = await db.get<{ id: string }>(
+    "SELECT id FROM teams WHERE org_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1",
+    [input.org_id],
+  );
+  if (!fallback) {
+    throw new ApiError({
+      code: "validation_failed",
+      status: 400,
+      message: "organization has no team to attribute usage",
+      details: { field: "org_id", reason: "org_team_missing" },
+    });
+  }
+  return { teamId: fallback.id, unattributed: true };
+}
+
+export interface UsageQueryRow {
+  user_id: string | null;
+  workspace_id: string | null;
+  model_id: string | null;
+  tokens_input: number;
+  tokens_output: number;
+  tokens_reasoning: number;
+  tokens_cache_read: number;
+  tokens_cache_write: number;
+  cost_usd: string;
+  occurred_at: number;
+}
+
+export async function queryUsage(
+  db: DatabasePort,
+  input: { orgId: string; from: number; to: number },
+): Promise<UsageQueryRow[]> {
+  return db.all<UsageQueryRow>(
+    `SELECT user_id, workspace_id, model_id, tokens_input, tokens_output, tokens_reasoning,
+            tokens_cache_read, tokens_cache_write, cost_usd, occurred_at
+       FROM usage_records
+      WHERE org_id = ? AND occurred_at >= ? AND occurred_at <= ?`,
+    [input.orgId, input.from, input.to],
+  );
+}
+
+export async function ingestUsage(db: DatabasePort, input: UsageIngestInput): Promise<UsageIngestResult> {
+  const existing = await db.get<ExistingUsageRow>(
+    "SELECT id, org_id, team_id, unattributed FROM usage_records WHERE request_id = ?",
+    [input.request_id],
+  );
+  if (input.team_id && input.workspace_id) {
+    await resolveTeamId(db, input);
+  }
+  if (existing) {
+    if (existing.org_id !== input.org_id) {
+      throw new ApiError({
+        code: "conflict",
+        status: 409,
+        message: "request_id already ingested for another organization",
+        details: { field: "request_id", reason: "idempotency_conflict" },
+      });
+    }
+    let teamId = existing.team_id;
+    let unattributed = existing.unattributed === true || existing.unattributed === 1;
+    if (!teamId) {
+      const attribution = await resolveTeamId(db, input);
+      teamId = attribution.teamId;
+      unattributed = attribution.unattributed;
+      await db.run(
+        "UPDATE usage_records SET team_id = ?, unattributed = ? WHERE id = ?",
+        [teamId, unattributed ? 1 : 0, existing.id],
+      );
+    }
+    return {
+      id: existing.id,
+      org_id: existing.org_id,
+      request_id: input.request_id,
+      team_id: teamId,
+      unattributed,
+      duplicate: true,
+    };
+  }
+
+  const attribution = await resolveTeamId(db, input);
+  const id = randomId();
+  const now = Date.now();
+  const occurredAt = input.occurred_at ?? now;
+  await db.run(
+    `INSERT INTO usage_records (
+       id, org_id, user_id, workspace_id, team_id, unattributed, api_key_id, provider_id, model_id,
+       litellm_alias, request_id, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,
+       tokens_cache_write, cost_usd, currency, latency_ms, status, error_code, occurred_at, ingested_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.org_id,
+      input.user_id ?? null,
+      input.workspace_id ?? null,
+      attribution.teamId,
+      attribution.unattributed ? 1 : 0,
+      input.api_key_id ?? null,
+      input.provider_id ?? null,
+      input.model_id ?? null,
+      input.litellm_alias ?? null,
+      input.request_id,
+      input.tokens_input ?? 0,
+      input.tokens_output ?? 0,
+      input.tokens_reasoning ?? 0,
+      input.tokens_cache_read ?? 0,
+      input.tokens_cache_write ?? 0,
+      String(input.cost_usd ?? "0"),
+      input.currency ?? "USD",
+      input.latency_ms ?? null,
+      input.status ?? "success",
+      input.error_code ?? null,
+      occurredAt,
+      now,
+    ],
+  );
+  return {
+    id,
+    org_id: input.org_id,
+    request_id: input.request_id,
+    team_id: attribution.teamId,
+    unattributed: attribution.unattributed,
+    duplicate: false,
+  };
 }

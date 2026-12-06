@@ -274,8 +274,8 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
       const { orgId } = request.params as { orgId: string };
       requireOrgAccess(principal, orgId);
       await requirePermission(ctx, request, principal, "member.invite", { type: "org", id: orgId });
-      const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("builder") }), request.body ?? {}, "body");
-      const created = await addMember(ctx, orgId, body.email, body.role ?? "builder", principal.userId);
+      const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("viewer") }), request.body ?? {}, "body");
+      const created = await addMember(ctx, orgId, body.email, body.role ?? "viewer", principal.userId);
       return reply.code(201).send(created);
     });
     app.patch(`${base}/:orgId/members/:memberId`, async (request) => {
@@ -373,8 +373,8 @@ export function registerM5Routes(app: FastifyInstance, ctx: AppContext): void {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     await requirePermission(ctx, request, principal, "member.invite", { type: "org", id: principal.orgId });
-    const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("builder") }), request.body ?? {}, "body");
-    const created = await addMember(ctx, principal.orgId, body.email, body.role ?? "builder", principal.userId);
+    const body = parseInput(z.object({ email: z.string().email(), role: ORG_ROLE_INPUT.default("viewer") }), request.body ?? {}, "body");
+    const created = await addMember(ctx, principal.orgId, body.email, body.role ?? "viewer", principal.userId);
     auditFromRequest(ctx, { request, principal, action: "org.member.add", resourceType: "org_member", resourceId: created.id, outcome: "success", detail: { email: body.email, role: created.role } });
     return reply.code(201).send(created);
   });
