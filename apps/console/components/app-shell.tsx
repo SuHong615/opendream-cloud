@@ -6,8 +6,9 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ErrorState } from "@/components/ui";
+import { EmptyState, ErrorState } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
+import { isP0Mode, isP0PathAllowed } from "@/lib/p0";
 import type { Me } from "@/lib/types";
 
 type NavItem = {
@@ -74,6 +75,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [switching, setSwitching] = useState(false);
   const current = currentNav(pathname);
+  const frozen = isP0Mode() && !isP0PathAllowed(pathname);
 
   const loadIdentity = useCallback(async () => {
     setPhase("loading");
@@ -235,7 +237,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">
           {loadError && <div className="mb-5"><ErrorState description={loadError.message} requestId={loadError.requestId} onRetry={() => void loadIdentity()} testId="shell-inline-error" /></div>}
-          {children}
+          {frozen ? (
+            <EmptyState
+              title="当前模块已从 P0 生产导航冻结"
+              description="该模块暂不在 P0 生产范围；现有数据不会展示，也不会提供写入入口。"
+              testId="p0-frozen-module"
+              action={<Link href="/workspaces" className="oc-btn mt-2">返回我的工作区</Link>}
+            />
+          ) : children}
         </main>
       </div>
     </div>

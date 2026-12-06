@@ -94,7 +94,7 @@ export default function OrgPage() {
   const permissions = useMemo(() => new Set(me?.permissions ?? []), [me]);
   const canInvite = permissions.has("member.invite");
   const canAssignRole = permissions.has("role.assign");
-  const canManageSecurity = permissions.has("scim.manage");
+  const canManageSecurity = me?.active_role === "org_admin" && permissions.has("scim.manage");
 
   useEffect(() => {
     if (allowedRoles.length && !allowedRoles.includes(inviteRole)) {

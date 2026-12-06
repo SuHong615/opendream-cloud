@@ -48,9 +48,11 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Workspace typechecks
+      - name: Control-plane typecheck
+        run: bun run --cwd apps/control-plane typecheck
+
+      - name: Console and service typechecks
         run: |
-          bun run --cwd apps/control-plane typecheck
           bun run --cwd apps/console typecheck
           for dir in services/*; do
             if [ -f "$dir/package.json" ] && grep -q '"typecheck"' "$dir/package.json"; then

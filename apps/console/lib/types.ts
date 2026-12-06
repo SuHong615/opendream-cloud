@@ -224,10 +224,15 @@ export interface OrgDomain {
 }
 
 export interface IdpConfig {
+  org_id?: string;
   issuer: string | null;
   client_id: string | null;
   scopes?: string | null;
+  group_claim?: string | null;
+  jit_enabled?: boolean;
+  scim_only?: boolean;
   enabled?: boolean;
+  has_client_secret?: boolean;
   updated_at?: string | null;
 }
 
