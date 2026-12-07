@@ -86,6 +86,8 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
       SEED_DEV: "0",
       MOCK_PROVISION_MS: "5",
       DESTROY_COOLDOWN_MS: "40",
+      WORKSPACE_IDLE_TIMEOUT_MS: "2000",
+      WORKSPACE_IDLE_SWEEP_MS: "500",
       SESSION_SECRET: "test-session-secret-0123456789",
       APIKEY_PEPPER: "test-apikey-pepper-0123456789",
       TICKET_SECRET: "test-ticket-secret-0123456789",
@@ -171,6 +173,42 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     const me = await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie: tenantB.cookie } });
     expect((me.json() as { active_org: { id: string } }).active_org.id).toBe(tenantB.orgId);
   });
+
+  test("idle sweeper discovers and stops a ready workspace under FORCE RLS", async () => {
+    let row: { state: string; pvc_name: string | null; deleted_at: number | null } | undefined;
+    for (let i = 0; i < 40; i += 1) {
+      row = await admin(async (client) => {
+        const result = await client.query<{ state: string; pvc_name: string | null; deleted_at: number | null }>(
+          "SELECT state, pvc_name, deleted_at FROM workspaces WHERE id = $1 AND org_id = $2",
+          [workspaceId, tenantA.orgId],
+        );
+        return result.rows[0];
+      });
+      if (row?.state === "stopped") break;
+      await Bun.sleep(500);
+    }
+    expect(row?.state).toBe("stopped");
+    expect(row?.pvc_name).toBe(`ws-${workspaceId}`);
+    expect(row?.deleted_at).toBeNull();
+
+    const events = await admin(async (client) => {
+      const result = await client.query<{ type: string }>(
+        "SELECT type FROM workspace_events WHERE org_id = $1 AND workspace_id = $2 ORDER BY seq",
+        [tenantA.orgId, workspaceId],
+      );
+      return result.rows.map((event) => event.type);
+    });
+    expect(events).toContain("stopped");
+
+    const audits = await admin(async (client) => {
+      const result = await client.query<{ c: number }>(
+        "SELECT COUNT(*)::int AS c FROM audit_logs WHERE org_id = $1 AND action = 'workspace.stopped' AND resource_id = $2",
+        [tenantA.orgId, workspaceId],
+      );
+      return result.rows[0]?.c ?? 0;
+    });
+    expect(audits).toBeGreaterThanOrEqual(1);
+  }, 30_000);
 
   test("audit rows written by the request are visible to the owning tenant only", async () => {
     // audit is best-effort/async; give it a moment without polling the app.

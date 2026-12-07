@@ -19,6 +19,8 @@ export interface AppContext {
   dbPort: DatabasePort;
   /** true = 生产 PostgreSQL 模式；false = 测试 SQLite 模式。 */
   postgres: boolean;
+  /** Lazily opened BYPASSRLS port for cross-tenant background discovery. */
+  platformDbPort?: DatabasePort;
   provisioner: Provisioner;
   version: string;
 }

@@ -3,7 +3,8 @@
 // Author: suhong
 import { connect, JSONCodec, type NatsConnection } from "nats";
 import type { AppContext } from "../context";
-import { isPostgresUrl, PostgresPort, type DatabasePort } from "../db/port";
+import type { DatabasePort } from "../db/port";
+import { getPlatformDatabasePort } from "../db/platform-port";
 import { randomId } from "../lib/crypto";
 import { closeRedis, getRedis, withRedisLock } from "./redis";
 
@@ -17,24 +18,18 @@ interface OutboxRow {
 
 let timer: ReturnType<typeof setInterval> | undefined;
 let connection: NatsConnection | undefined;
-let platformPort: DatabasePort | undefined;
 const codec = JSONCodec();
 
 /**
  * P0-M2: `outbox_events` is tenant-RLS protected for `opencode_app`. The publisher scans pending
- * events across tenants, so it uses a dedicated BYPASSRLS platform connection
- * (`DATABASE_PLATFORM_URL`, falling back to `DATABASE_MIGRATION_URL`). Without one (SQLite tests /
- * single-tenant dev) the request port is used.
+ * events across tenants, so it uses the shared BYPASSRLS platform connection
+ * (`DATABASE_PLATFORM_URL`, falling back to `DATABASE_MIGRATION_URL`).
  */
 function publisherPort(ctx: AppContext): DatabasePort {
-  if (!ctx.postgres) return ctx.dbPort;
-  const url = ctx.env.DATABASE_PLATFORM_URL ?? ctx.env.DATABASE_MIGRATION_URL;
-  if (!url || !isPostgresUrl(url)) return ctx.dbPort;
-  if (!platformPort) platformPort = new PostgresPort(url);
-  return platformPort;
+  return getPlatformDatabasePort(ctx);
 }
 
-/** 与业务写在同一事务中的事件入队（PostgreSQL 使用 dbPort）。 */
+/** Enqueue an outbox event in the caller's tenant-scoped business transaction. */
 export async function enqueueOutbox(ctx: AppContext, topic: string, payload: Record<string, unknown>, orgId?: string | null): Promise<string> {
   const id = randomId();
   const now = Date.now();
@@ -136,7 +131,5 @@ export async function stopOutboxPublisher(): Promise<void> {
   timer = undefined;
   if (connection && !connection.isClosed()) await connection.drain().catch(() => undefined);
   connection = undefined;
-  if (platformPort) await platformPort.close().catch(() => undefined);
-  platformPort = undefined;
   await closeRedis();
 }

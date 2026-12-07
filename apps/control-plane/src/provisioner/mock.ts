@@ -18,27 +18,27 @@ export class MockProvisioner implements Provisioner {
 
   async ensure(workspace: WorkspaceRuntimeSpec): Promise<void> {
     this.clear(workspace.id);
-    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["provisioning"], "starting", { type: "state_changed" }), this.stepMs);
-    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["starting"], "ready", { type: "provisioned" }), this.stepMs * 2);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, workspace.orgId, ["provisioning"], "starting", { type: "state_changed" }), this.stepMs);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, workspace.orgId, ["starting"], "ready", { type: "provisioned" }), this.stepMs * 2);
   }
 
   async start(workspace: WorkspaceRuntimeSpec): Promise<void> {
     this.clear(workspace.id);
-    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["starting"], "ready", { type: "provisioned" }), this.stepMs);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, workspace.orgId, ["starting"], "ready", { type: "provisioned" }), this.stepMs);
   }
 
   async stop(workspace: WorkspaceRuntimeSpec): Promise<void> {
     this.clear(workspace.id);
-    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["stopping"], "stopped", { type: "stopped" }), this.stepMs);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, workspace.orgId, ["stopping"], "stopped", { type: "stopped" }), this.stepMs);
   }
 
   async destroy(workspace: WorkspaceRuntimeSpec, scheduledAtMs: number): Promise<void> {
     this.clear(workspace.id);
     const delay = Math.max(10, scheduledAtMs - Date.now());
-    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["stopped", "error", "ready", "idle"], "deleting", { type: "destroy_requested" }), delay);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, workspace.orgId, ["stopped", "error", "ready", "idle"], "deleting", { type: "destroy_requested" }), delay);
     this.schedule(workspace.id, async () => {
-      if (workspace.snapshotId) await this.hooks.confirmSnapshot(workspace.id, workspace.snapshotId);
-      await this.hooks.transition(workspace.id, ["deleting"], "deleted", { type: "destroyed" });
+      if (workspace.snapshotId) await this.hooks.confirmSnapshot(workspace.id, workspace.orgId, workspace.snapshotId);
+      await this.hooks.transition(workspace.id, workspace.orgId, ["deleting"], "deleted", { type: "destroyed" });
     }, delay + this.stepMs);
   }
 

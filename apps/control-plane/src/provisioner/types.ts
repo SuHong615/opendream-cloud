@@ -6,11 +6,12 @@ import type { WorkspaceState } from "../lib/constants";
 export interface ProvisionerHooks {
   transition: (
     workspaceId: string,
+    orgId: string,
     from: WorkspaceState[],
     to: WorkspaceState,
     opts?: { reason?: string; message?: string; type?: string },
   ) => void | Promise<void>;
-  confirmSnapshot: (workspaceId: string, snapshotId: string) => void | Promise<void>;
+  confirmSnapshot: (workspaceId: string, orgId: string, snapshotId: string) => void | Promise<void>;
 }
 
 /** Control-plane view of the data-plane contract consumed by the workspace operator. */

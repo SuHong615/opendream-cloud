@@ -8,6 +8,7 @@ import type { Env } from "./env";
 import { loadEnv } from "./env";
 import { openDatabase, type DatabaseHandle } from "./db/client";
 import { isPostgresUrl, PostgresPort, SqlitePort, enterTenantScope, type DatabasePort } from "./db/port";
+import { closePlatformDatabasePort, withTenantDatabase } from "./db/platform-port";
 import { migrate } from "./db/migrate";
 import { migratePostgres } from "./db/postgres-migrate";
 import { seedDev } from "./db/seed";
@@ -285,9 +286,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
     throw new Error("production requires PROVISIONER=k8s");
   }
   const provisionerHooks = {
-    transition: (workspaceId: string, from: Parameters<typeof mockHookTransition>[2], to: Parameters<typeof mockHookTransition>[3], opts?: Parameters<typeof mockHookTransition>[4]) =>
-      mockHookTransition(ctx, workspaceId, from, to, opts),
-    confirmSnapshot: (workspaceId: string, snapshotId: string) => confirmWorkspaceSnapshot(ctx.dbPort, workspaceId, snapshotId),
+    transition: (workspaceId: string, orgId: string, from: Parameters<typeof mockHookTransition>[3], to: Parameters<typeof mockHookTransition>[4], opts?: Parameters<typeof mockHookTransition>[5]) =>
+      mockHookTransition(ctx, workspaceId, orgId, from, to, opts),
+    confirmSnapshot: (workspaceId: string, orgId: string, snapshotId: string) =>
+      withTenantDatabase(ctx, orgId, (tx) => confirmWorkspaceSnapshot(tx, workspaceId, snapshotId)),
   };
   ctx.provisioner = env.PROVISIONER === "k8s"
     ? new K8sProvisioner()
@@ -435,7 +437,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   startOutboxPublisher(ctx);
 
   app.addHook("onClose", async () => {
-    stopIdleSweeper();    await stopOutboxPublisher();
+    stopIdleSweeper();
+    await stopOutboxPublisher();
+    await closePlatformDatabasePort(ctx);
     await dbPort.close();
     if (!usePostgres) database.sqlite.close();
   });
