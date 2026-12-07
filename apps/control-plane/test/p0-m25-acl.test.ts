@@ -99,6 +99,27 @@ beforeAll(async () => {
   expect(createTeamResponse.statusCode).toBe(201);
   otherTeam = (createTeamResponse.json() as { id: string }).id;
 
+  // This suite predates M4b runtime admission and creates several fixtures directly. Raise
+  // runtime limits so its team-attribution assertions are not masked by the new quota gate.
+  await harness.ctx.dbPort.withTenant(admin.orgId, async (tx) => {
+    await tx.run(
+      `INSERT INTO org_quotas (org_id, vcpu, memory_mb, pvc_count, storage_gb, updated_at)
+       VALUES (?, 128, 262144, 64, 640, ?)
+       ON CONFLICT(org_id) DO UPDATE SET vcpu = excluded.vcpu, memory_mb = excluded.memory_mb,
+         pvc_count = excluded.pvc_count, storage_gb = excluded.storage_gb, updated_at = excluded.updated_at`,
+      [admin.orgId, Date.now()],
+    );
+    for (const teamId of [defaultTeam, otherTeam]) {
+      await tx.run(
+        `INSERT INTO team_quotas (team_id, org_id, vcpu, memory_mb, pvc_count, storage_gb, updated_at)
+         VALUES (?, ?, 128, 262144, 64, 640, ?)
+         ON CONFLICT(team_id) DO UPDATE SET vcpu = excluded.vcpu, memory_mb = excluded.memory_mb,
+           pvc_count = excluded.pvc_count, storage_gb = excluded.storage_gb, updated_at = excluded.updated_at`,
+        [teamId, admin.orgId, Date.now()],
+      );
+    }
+  });
+
   teamAdmin = (await invite(admin, "team_admin")).session;
   operator = (await invite(admin, "operator")).session;
   builder = (await invite(admin, "builder")).session;
