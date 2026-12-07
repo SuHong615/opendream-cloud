@@ -3,11 +3,18 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: ws-template
-  namespace: ws-org-demo
+  namespace: opencode-tenant-org-demo
   labels:
     app.kubernetes.io/name: opencode-workspace
     opencode.cloud/template: workspace
+    opencode.cloud/org-id: org-demo
+    opendream.cloud/org-id: org-demo
+    opencode.cloud/workspace-id: ws-demo
+    opendream.cloud/workspace-id: ws-demo
 spec:
+  hostNetwork: false
+  hostPID: false
+  hostIPC: false
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 60
   securityContext:
@@ -33,6 +40,7 @@ spec:
         requests: { cpu: "4", memory: "8Gi", ephemeral-storage: "2Gi" }
         limits: { cpu: "4", memory: "8Gi", ephemeral-storage: "2Gi" }
       securityContext:
+        runAsNonRoot: true
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
         capabilities: { drop: ["ALL"] }
@@ -46,6 +54,6 @@ spec:
         - { name: tmp, mountPath: /tmp }
   volumes:
     - name: home
-      persistentVolumeClaim: { claimName: ws-demo-home }
+      persistentVolumeClaim: { claimName: ws-ws-demo }
     - { name: config, emptyDir: { sizeLimit: 64Mi } }
     - { name: tmp, emptyDir: { sizeLimit: 2Gi } }

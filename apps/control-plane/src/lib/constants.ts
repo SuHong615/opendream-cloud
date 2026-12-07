@@ -3,7 +3,7 @@
 // Author: suhong
 import { TENANT_ROLES, type TenantRole } from "@opendream-cloud/shared/permissions";
 
-/** 契约常量；角色与权限矩阵的唯一来源是 packages/shared。 */
+/** 濂戠害甯搁噺锛涜鑹蹭笌鏉冮檺鐭╅樀鐨勫敮涓€鏉ユ簮鏄?packages/shared銆?*/
 export const API_PREFIX = "/api/v1";
 export const API_KEY_PREFIX = "ock_";
 export const SESSION_COOKIE = "__Host-oc_session";
@@ -80,6 +80,7 @@ export const ERROR_REASONS = [
   "config_stale",
   "idp_unavailable",
   "workspace_destroy_cooldown",
+  "workspace_has_active_tasks",
   "ticket_reused",
   "tenant_context_missing",
   "entitlement_required",

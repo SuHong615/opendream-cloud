@@ -48,9 +48,13 @@ spec:
                 persistence:
                   type: object
                   properties:
+                    mode: { type: string, enum: [pvc, emptyDir] }
                     size: { type: string }
                     storageClass: { type: string }
                     reclaimPolicy: { type: string, enum: [retain, snapshot-then-delete, delete] }
+                desiredState: { type: string, enum: [running, stopped, deleting] }
+                snapshotId: { type: string }
+                snapshotConfirmed: { type: boolean }
             status:
               type: object
               properties:

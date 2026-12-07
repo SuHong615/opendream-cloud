@@ -15,6 +15,7 @@ const explicitProductionSecrets = {
 function productionEnv(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   return {
     NODE_ENV: "production",
+    PROVISIONER: "k8s",
     ...explicitProductionSecrets,
     ...overrides,
   };

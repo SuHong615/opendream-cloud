@@ -1,7 +1,7 @@
 # 示例工作区 CR + 应用 1C2G 模板（kind 冒烟用）
 apiVersion: v1
 kind: Secret
-metadata: { name: ws-demo-auth, namespace: ws-org-demo }
+metadata: { name: ws-demo-auth, namespace: opencode-tenant-org-demo }
 type: Opaque
 stringData:
   OPENCODE_SERVER_PASSWORD: dev-only-workspace-password-change-me
@@ -10,8 +10,8 @@ apiVersion: workspace.opencode.cloud/v1alpha1
 kind: OpencodeWorkspace
 metadata:
   name: ws-demo
-  namespace: ws-org-demo
-  labels: { opencode.cloud/org-id: org-demo, opencode.cloud/owner-user-id: usr-demo }
+  namespace: opencode-tenant-org-demo
+  labels: { opencode.cloud/org-id: org-demo, opendream.cloud/org-id: org-demo, opencode.cloud/workspace-id: ws-demo, opencode.cloud/owner-user-id: usr-demo }
 spec:
   owner: { userId: usr-demo, orgId: org-demo }
   size: "4C8G"
@@ -23,6 +23,7 @@ spec:
     size: "20Gi"
     storageClass: opencode-essd
     reclaimPolicy: retain
+  desiredState: running
 ---
 apiVersion: apps/v1
 kind: Deployment

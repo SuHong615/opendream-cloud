@@ -199,7 +199,7 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
     const row = await ctx.dbPort.get<{ id: string }>("SELECT id FROM workspaces WHERE id = ? AND org_id = ? AND deleted_at IS NULL", [workspaceId, principal.orgId]);
     if (!row) throw new ApiError({ code: "not_found", status: 404, message: "workspace not found" });
     await ctx.dbPort.run("UPDATE workspaces SET state = 'provisioning', state_reason = NULL WHERE id = ?", [workspaceId]);
-    auditFromRequest(ctx, { request, principal, action: "workspace.retry", resourceType: "workspace", resourceId: workspaceId, outcome: "success" });
+    auditFromRequest(ctx, { request, principal, action: "workspace.retried", resourceType: "workspace", resourceId: workspaceId, outcome: "success" });
     return { id: workspaceId, state: "provisioning" };
   });
   app.post("/api/v1/workspaces/:workspaceId/restore", async (request) => {

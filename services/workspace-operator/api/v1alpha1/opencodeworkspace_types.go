@@ -73,6 +73,11 @@ type OpencodeWorkspaceSpec struct {
 	Image       Image       `json:"image"`
 	Persistence Persistence `json:"persistence,omitempty"`
 	Runtime     Runtime     `json:"runtime,omitempty"`
+	// DesiredState 由控制面写入：running（默认）| stopped | deleting。
+	DesiredState string `json:"desiredState,omitempty"`
+	// SnapshotID / SnapshotConfirmed 在销毁前由控制面写入；operator 只在确认后删 PVC。
+	SnapshotID        string `json:"snapshotId,omitempty"`
+	SnapshotConfirmed bool   `json:"snapshotConfirmed,omitempty"`
 }
 
 // Condition 与 metav1.Condition 对齐的简化版（避免额外依赖）。

@@ -4,9 +4,12 @@ apiVersion: workspace.opencode.cloud/v1alpha1
 kind: OpencodeWorkspace
 metadata:
   name: demo-ws
-  namespace: ws-org-demo
+  namespace: opencode-tenant-org-demo
   labels:
     opencode.cloud/env: demo
+    opencode.cloud/org-id: org-demo
+    opendream.cloud/org-id: org-demo
+    opencode.cloud/workspace-id: demo-ws
 spec:
   owner:
     userId: demo-user
@@ -19,6 +22,7 @@ spec:
     mode: emptyDir
     size: 20Gi
     reclaimPolicy: retain
+  desiredState: running
   runtime:
     command: ["/bin/sh", "-c"]
     args:

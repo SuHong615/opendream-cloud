@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
-import type { Provisioner, ProvisionerHooks } from "./types";
+import type { Provisioner, ProvisionerHooks, WorkspaceRuntimeSpec } from "./types";
 
 /**
- * Mock Provisioner：用定时器模拟 Operator 收敛，状态推进必须走同一张迁移表（非法迁移同样 409）。
- * 仅用于 G4 本机纵向切片；真实 K8s 实现见 k8s.ts（编译通过，G5 启用）。
+ * Deterministic test/dev provisioner. It never mutates Pods or PVCs directly; the same state
+ * transition table as the real operator is used, including snapshot confirmation before delete.
  */
 export class MockProvisioner implements Provisioner {
   readonly kind = "mock" as const;
@@ -16,37 +16,44 @@ export class MockProvisioner implements Provisioner {
     private readonly stepMs: number,
   ) {}
 
-  ensure(workspaceId: string): void {
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["provisioning"], "starting", { type: "state_changed" }), this.stepMs);
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["starting"], "ready", { type: "provisioned" }), this.stepMs * 2);
+  async ensure(workspace: WorkspaceRuntimeSpec): Promise<void> {
+    this.clear(workspace.id);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["provisioning"], "starting", { type: "state_changed" }), this.stepMs);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["starting"], "ready", { type: "provisioned" }), this.stepMs * 2);
   }
 
-  start(workspaceId: string): void {
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["stopped", "error"], "starting", { type: "started" }), this.stepMs);
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["starting"], "ready", { type: "started" }), this.stepMs * 2);
+  async start(workspace: WorkspaceRuntimeSpec): Promise<void> {
+    this.clear(workspace.id);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["starting"], "ready", { type: "provisioned" }), this.stepMs);
   }
 
-  stop(workspaceId: string): void {
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["ready", "idle"], "stopping", { type: "state_changed" }), this.stepMs);
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["stopping"], "stopped", { type: "stopped" }), this.stepMs * 2);
+  async stop(workspace: WorkspaceRuntimeSpec): Promise<void> {
+    this.clear(workspace.id);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["stopping"], "stopped", { type: "stopped" }), this.stepMs);
   }
 
-  destroy(workspaceId: string, scheduledAtMs: number): void {
+  async destroy(workspace: WorkspaceRuntimeSpec, scheduledAtMs: number): Promise<void> {
+    this.clear(workspace.id);
     const delay = Math.max(10, scheduledAtMs - Date.now());
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["stopped", "error", "ready", "idle"], "deleting", { type: "destroy_requested" }), delay);
-    this.schedule(workspaceId, () => this.hooks.transition(workspaceId, ["deleting"], "deleted", { type: "destroyed" }), delay + this.stepMs);
+    this.schedule(workspace.id, () => this.hooks.transition(workspace.id, ["stopped", "error", "ready", "idle"], "deleting", { type: "destroy_requested" }), delay);
+    this.schedule(workspace.id, async () => {
+      if (workspace.snapshotId) await this.hooks.confirmSnapshot(workspace.id, workspace.snapshotId);
+      await this.hooks.transition(workspace.id, ["deleting"], "deleted", { type: "destroyed" });
+    }, delay + this.stepMs);
   }
 
-  cancelDestroy(workspaceId: string): void {
-    this.clear(workspaceId);
+  async cancelDestroy(workspace: WorkspaceRuntimeSpec): Promise<void> {
+    this.clear(workspace.id);
   }
 
-  private schedule(workspaceId: string, fn: () => void, delayMs: number): void {
+  private schedule(workspaceId: string, fn: () => void | Promise<void>, delayMs: number): void {
     const timer = setTimeout(() => {
       try {
-        fn();
+        void Promise.resolve(fn()).catch(() => {
+          // A concurrent transition or shutdown is authoritative; the real operator reconciles.
+        });
       } catch {
-        // 状态已被并发改变：Mock 不重试；真实 Operator 会 reconcile
+        // State was changed concurrently; Mock does not retry.
       }
     }, delayMs);
     timer.unref?.();

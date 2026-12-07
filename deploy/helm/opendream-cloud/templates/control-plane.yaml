@@ -1,5 +1,40 @@
 {{- include "opendream-cloud.validateAuthOverlay" . -}}
 {{- if .Values.controlPlane.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: control-plane
+  namespace: {{ .Values.namespace.control }}
+  labels: {{- include "opendream-cloud.labels" . | nindent 4 }}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: control-plane-provisioner
+  labels: {{- include "opendream-cloud.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create"]
+  - apiGroups: ["workspace.opencode.cloud"]
+    resources: ["opencodeworkspaces"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: control-plane-provisioner
+  labels: {{- include "opendream-cloud.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: control-plane-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: control-plane
+    namespace: {{ .Values.namespace.control }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,7 +55,8 @@ spec:
       labels:
         app.kubernetes.io/name: control-plane
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: control-plane
+      automountServiceAccountToken: true
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}

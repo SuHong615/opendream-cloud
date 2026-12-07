@@ -193,18 +193,18 @@ describe("工作区", () => {
     expect(item?.last_active_at === null || typeof item?.last_active_at === "string").toBe(true);
   });
 
-  test("WS-12 超出配额返回 409 ws_quota_exceeded（G2-WC-06）", async () => {
+  test("WS-12 rejects a second workspace with 403 quota_exceeded", async () => {
     const session = await devLogin(app, email("ws12"));
     await ensure(session);
     const second = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",
       headers: headers(session),
-      payload: { display_name: "第二个工作区" },
+      payload: { display_name: "second workspace" },
     });
-    expect(second.statusCode).toBe(409);
+    expect(second.statusCode).toBe(403);
     const body = second.json() as { error: { code: string; reason: string } };
-    expect(body.error.code).toBe("conflict");
+    expect(body.error.code).toBe("quota_exceeded");
     expect(body.error.reason).toBe("ws_quota_exceeded");
   });
 });
