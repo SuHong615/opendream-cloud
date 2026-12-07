@@ -12,6 +12,7 @@ import { migratePostgres } from "../src/db/postgres-migrate";
 import type { AppContext } from "../src/context";
 import type { FastifyInstance } from "fastify";
 import { devLogin, grantWorkspaceEntitlement, headers, type AuthSession } from "./helpers/app";
+import { sweepIdleWorkspaces } from "../src/services/workspace-idle";
 
 /**
  * End-to-end app test against real PostgreSQL as the unprivileged `opencode_app` role.
@@ -86,8 +87,10 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
       SEED_DEV: "0",
       MOCK_PROVISION_MS: "5",
       DESTROY_COOLDOWN_MS: "40",
-      WORKSPACE_IDLE_TIMEOUT_MS: "2000",
-      WORKSPACE_IDLE_SWEEP_MS: "500",
+      // Keep the background timer out of this regression: the test advances idle time and
+      // invokes the sweep directly so PostgreSQL RLS discovery is deterministic.
+      WORKSPACE_IDLE_TIMEOUT_MS: "900000",
+      WORKSPACE_IDLE_SWEEP_MS: "3600000",
       SESSION_SECRET: "test-session-secret-0123456789",
       APIKEY_PEPPER: "test-apikey-pepper-0123456789",
       TICKET_SECRET: "test-ticket-secret-0123456789",
@@ -175,17 +178,42 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
   });
 
   test("idle sweeper discovers and stops a ready workspace under FORCE RLS", async () => {
-    let row: { state: string; pvc_name: string | null; deleted_at: number | null } | undefined;
-    for (let i = 0; i < 40; i += 1) {
+    type WorkspaceIdleRow = { state: string; pvc_name: string | null; deleted_at: number | null };
+    let row: WorkspaceIdleRow | undefined;
+    for (let i = 0; i < 200; i += 1) {
       row = await admin(async (client) => {
-        const result = await client.query<{ state: string; pvc_name: string | null; deleted_at: number | null }>(
+        const result = await client.query<WorkspaceIdleRow>(
+          "SELECT state, pvc_name, deleted_at FROM workspaces WHERE id = $1 AND org_id = $2",
+          [workspaceId, tenantA.orgId],
+        );
+        return result.rows[0];
+      });
+      if (row?.state === "ready") break;
+      await Bun.sleep(25);
+    }
+    expect(row?.state).toBe("ready");
+
+    // Avoid racing the wall clock or background interval: place the row beyond the configured
+    // idle cutoff, then invoke the same sweep body directly.
+    const idleAt = Date.now() - ctx.env.WORKSPACE_IDLE_TIMEOUT_MS - 1_000;
+    await admin((client) =>
+      client.query(
+        "UPDATE workspaces SET idle_since = $1, last_activity_at = $1 WHERE id = $2 AND org_id = $3",
+        [idleAt, workspaceId, tenantA.orgId],
+      ),
+    );
+    expect(await sweepIdleWorkspaces(ctx, Date.now())).toBeGreaterThanOrEqual(1);
+
+    for (let i = 0; i < 100; i += 1) {
+      row = await admin(async (client) => {
+        const result = await client.query<WorkspaceIdleRow>(
           "SELECT state, pvc_name, deleted_at FROM workspaces WHERE id = $1 AND org_id = $2",
           [workspaceId, tenantA.orgId],
         );
         return result.rows[0];
       });
       if (row?.state === "stopped") break;
-      await Bun.sleep(500);
+      await Bun.sleep(20);
     }
     expect(row?.state).toBe("stopped");
     expect(row?.pvc_name).toBe(`ws-${workspaceId}`);
