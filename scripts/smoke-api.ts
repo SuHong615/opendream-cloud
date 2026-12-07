@@ -59,6 +59,8 @@ assert(login.status === 200, `dev-login 200 (got ${login.status})`);
 assert(typeof login.body?.csrf_token === "string", "csrf_token present");
 csrf = login.body.csrf_token;
 
+// Step 3: ensure currently requires an active entitlement. Do not turn this into a fake pass.
+// TODO(item 11): update this journey once the bootstrap semantics are decided by the owner.
 const ensure = await call("/api/v1/workspaces/me/ensure", { method: "POST", body: "{}" });
 assert(ensure.status === 202 || ensure.status === 200, `ensure 2xx (got ${ensure.status})`);
 const id = ensure.body?.id as string;
@@ -74,7 +76,7 @@ while (Date.now() < deadline) {
   await Bun.sleep(250);
 }
 assert(workspace?.state === "ready", `workspace ready (state=${workspace?.state})`);
-assert(workspace?.storage?.retain === true, "PVC retain=true (退出不销毁)");
+assert(workspace?.storage?.retain === true, "PVC retain=true (exit does not destroy)");
 
 const ticket = await call(`/api/v1/workspaces/${id}/access-ticket`, { method: "POST", body: "{}" });
 assert(ticket.status === 200, `access-ticket 200 (got ${ticket.status})`);

@@ -245,7 +245,7 @@ export async function requireOwnedWorkspace(db: DatabasePort, principal: Princip
     throw notFound("Workspace not found", "workspace_not_found");
   }
   if (workspace.owner_user_id !== principal.userId) {
-    // 鍚屼竴绉熸埛浣嗕笉鏄?owner锛氫笉鏆撮湶瀛樺湪鎬э紝缁熶竴 404
+    // 閸氬奔绔寸粔鐔稿煕娴ｅ棔绗夐弰?owner閿涙矮绗夐弳鎾苟鐎涙ê婀幀褝绱濈紒鐔剁 404
     throw notFound("Workspace not found", "workspace_not_found");
   }
   return workspace;
@@ -299,7 +299,9 @@ export async function transition(
       [randomId(), current.org_id, id, eventType, current.state, to, meta.reason ?? null, meta.message ?? null, meta.actorType ?? "system", meta.actorId ?? null, now],
     );
   });
-  const updated = await findWorkspace(db, id);
+  // Deleted rows intentionally fall outside findWorkspace(), but transition callers still need
+  // the terminal row so provisioner hooks can write the destroyed audit after the state commit.
+  const updated = await db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", [id]);
   if (!updated) throw notFound("Workspace not found", "workspace_not_found");
   return updated;
 }
@@ -373,8 +375,8 @@ export async function insertWorkspaceRow(
   await db.transaction(async (tx) => {
     await tx.run(
       `INSERT INTO workspaces (id, org_id, team_id, owner_user_id, display_name, slug, state, host, image, image_digest,
-        cpu_request, mem_request, pvc_size, config_revision, model_default, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'provisioning', ?, ?, ?, '4', '8Gi', ?, 1, ?, ?, ?)`,
+        cpu_request, mem_request, pvc_size, pvc_name, config_revision, model_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'provisioning', ?, ?, ?, '4', '8Gi', ?, ?, 1, ?, ?, ?)`,
       [
         input.id,
         input.orgId,
@@ -386,6 +388,7 @@ export async function insertWorkspaceRow(
         image,
         imageDigest,
         input.storageSize ?? "20Gi",
+        `ws-${input.id}`,
         input.modelDefault ?? null,
         input.now,
         input.now,
@@ -443,7 +446,7 @@ export function serializeWorkspace(env: Env, workspace: WorkspaceRow) {
   };
 }
 
-/** G2-WC-03锛氭帶鍒跺彴闃舵锛堣繘搴︽潯鐢級锛岀敱 9 鎬佹槧灏勩€?*/
+/** G2-WC-03閿涙碍甯堕崚璺哄酱闂冭埖顔岄敍鍫ｇ箻鎼达附娼悽顭掔礆閿涘瞼鏁?9 閹焦妲х亸鍕┾偓?*/
 function stageOf(
   state: WorkspaceState,
 ): "provisioning" | "starting" | "ready" | "stopped" | "deleting" | "deleted" | "error" {
