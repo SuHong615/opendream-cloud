@@ -4,6 +4,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppContext } from "../context";
+import { withTenantDatabase } from "../db/platform-port";
 import type { Principal } from "../types";
 import { randomId } from "../lib/crypto";
 import { ApiError, conflict, forbidden, notFound } from "../lib/errors";
@@ -623,33 +624,38 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
 export async function mockHookTransition(
   ctx: AppContext,
   workspaceId: string,
+  orgId: string,
   from: Parameters<typeof transition>[2],
   to: Parameters<typeof transition>[3],
   opts?: { reason?: string; message?: string; type?: string },
 ): Promise<void> {
   try {
-    await transition(ctx.dbPort, workspaceId, from, to, {
-      actorType: "system",
-      reason: opts?.reason,
-      message: opts?.message,
-      type: opts?.type,
-    });
-    if (to === "deleted") {
-      const row = await ctx.dbPort.get<{ org_id: string }>("SELECT org_id FROM workspaces WHERE id = ?", [workspaceId]);
-      if (row) {
-        const audit = {
-          orgId: row.org_id,
-          actorType: "system" as const,
-          actorId: null,
-          action: "workspace.destroyed",
-          resourceType: "workspace",
-          resourceId: workspaceId,
-          outcome: "success" as const,
-          detail: { snapshot_confirmed: true, pvc_deleted: true },
-        };
-        if (!ctx.postgres) writeAudit(ctx.sqlite, audit);
-        else void writeAuditAsync(ctx, audit).catch((error) => console.error("[audit] destroy write failed", error));
+    let destroyedOrgId: string | undefined;
+    await withTenantDatabase(ctx, orgId, async (tx) => {
+      await transition(tx, workspaceId, from, to, {
+        actorType: "system",
+        reason: opts?.reason,
+        message: opts?.message,
+        type: opts?.type,
+      });
+      if (to === "deleted") {
+        const row = await tx.get<{ org_id: string }>("SELECT org_id FROM workspaces WHERE id = ? AND org_id = ?", [workspaceId, orgId]);
+        destroyedOrgId = row?.org_id;
       }
+    });
+    if (destroyedOrgId) {
+      const audit = {
+        orgId: destroyedOrgId,
+        actorType: "system" as const,
+        actorId: null,
+        action: "workspace.destroyed",
+        resourceType: "workspace",
+        resourceId: workspaceId,
+        outcome: "success" as const,
+        detail: { snapshot_confirmed: true, pvc_deleted: true },
+      };
+      if (!ctx.postgres) writeAudit(ctx.sqlite, audit);
+      else void writeAuditAsync(ctx, audit).catch((error) => console.error("[audit] destroy write failed", error));
     }
   } catch {
     // Concurrent transition or shutdown is authoritative; the real operator reconciles.
