@@ -1,73 +1,84 @@
-# OpenDream Cloud 文档地图
+# OpenDream Cloud 文档索引
 
-> 建议阅读顺序：**价值 → 定位 → 定义 → 旅程 → 产品设计 → UX → 架构 → 测试 → 重构**。
-> 本目录区分“研究/设计/架构/评审/交付”，避免文档散落。
+> 当前阶段：**P0 Governed Platform Preview（非生产级）**。
+> 产品口径以根 [README](../README.md) 的产品设计 v3.1 部分为准，能力口径以代码、验收证据与 [Known Gaps](../apps/control-plane/KNOWN_GAPS.md) 为准。
 
-## 0. 总览
+## 1. 先读这些
 
-- [README](../README.md)：项目介绍、快速开始、模块地图
-- [STATUS](00-program/STATUS.md)：当前完成度
-- [完成度审计](04-reviews/COMPLETION-AUDIT.md)：能力清单与缺口
-- [产品指引](PRODUCT-GUIDE.md)：功能使用说明
-- [企业价值](ENTERPRISE-VALUE.md)：场景与 ROI
-- [开源指南](OPEN-SOURCE.md)：许可、贡献、合规
+- [OpenDream Cloud README](../README.md)：产品定位、Work / Studio / Library / Admin、核心对象、阶段边界、路线图与快速开始
+- [总体架构](02-architecture/ARCHITECTURE.md)：控制面/数据面、关键数据流、容量与失败模式
+- [数据模型](02-architecture/DATA-MODEL.md)：租户键、RLS、Team、角色与核心对象
+- [API 契约](02-architecture/openapi.yaml)：控制面公开 API
+- [安全模型](02-architecture/SECURITY.md)：身份、隔离、密钥、服务信任与审计边界
+- [P0 已知缺口](../apps/control-plane/KNOWN_GAPS.md)：阶段偏差、降级与后续项
 
-## 1. 研究（为什么）
+## 2. 产品架构 v3.1
 
-- [AI Native OS 总纲](00-program/AI-NATIVE-OS.md)
-- [架构研究合并与审视](02-architecture/research/SYNTHESIS.md)
-- [平面契约 v1](02-architecture/PLANE-CONTRACT.md)
-- [P1-1 文件级迁移矩阵](02-architecture/MIGRATION-MATRIX.md)
-- [M2 AgentCore Runtime](02-architecture/M2-AGENTCORE.md)
-- [M2b Legacy Run 迁移](02-architecture/M2B-MIGRATION.md)
-- [M3 OpenCode Harness](02-architecture/M3-HARNESS.md)
-- [M4 Orchestration 迁移](02-architecture/M4-ORCHESTRATION.md)
-- [M5 AgentLoop](02-architecture/M5-AGENTLOOP.md)
-- [M6 Command Center](02-architecture/M6-COMMAND-CENTER.md)
-- [M7 旧路由下线](02-architecture/M7-DEPRECATION.md)
-- [ADR-018 平面模型](02-architecture/adr/ADR-018-ai-native-planes.md)
-- [独立架构评审](04-reviews/AI-NATIVE-ARCH-REVIEW.md) · [闭环记录](04-reviews/AI-NATIVE-ARCH-REVIEW-RESOLUTION.md)
-- [AgentCore/AgentLoop 研究](02-architecture/research/AGENTCORE-AGENTLOOP.md)
-- [OpenCode/LoopForge 研究](02-architecture/research/OPENCODE-LOOPFORGE.md)
-- [企业指挥中心研究](02-architecture/research/ENTERPRISE-COMMAND.md)
-- [SP/BP 战略与商业计划](00-program/SP-BP.md)
-- [5 看 3 定 / SWOT / 机会](01-research/OPPORTUNITY-5-3-SWOT.md)
-- [价值分析](01-research/VALUE-ANALYSIS.md)
-- [用户旅程](01-research/USER-JOURNEY.md)
-- [产品定位](01-research/PRODUCT-POSITIONING.md)
-- [产品定义](01-research/PRODUCT-DEFINITION.md)
+当前产品模型是“四层业务 + 三种终端 + 三个外部门户”：
 
-## 2. 架构（怎么建）
+- 业务层：Work / Studio / Library / Admin；
+- 终端：Cloud Web / Desktop / Mobile；
+- 外部门户：Work / Studio / Admin；
+- 主链：Employee / Workflow / Application / Legion → 不可变 Release → Deployment → Task / Run / Artifact；
+- Pod 不是产品对象，只是 dedicated Deployment 的实现投影；
+- Team 是人的授权域，Digital Legion 是显式绑定的 AI 运营资源；
+- MCP Connection / Tool / Policy 由 control-plane 治理，mcp-hub 只执行协议与连接。
 
-- [ARCH-V3](02-architecture/ARCH-V3.md)：现状架构
-- [ARCH-V4 私有化/HA](02-architecture/ARCH-V4-ONPREM.md)：部署与高可用
-- [ARCH-V5 目标架构](02-architecture/ARCH-V5.md)：目标域边界与迁移
-- [LoopForge 编排整合](02-architecture/LOOPFORGE-INTEGRATION.md)：编排域设计
-- [双引擎](02-architecture/DUAL-ENGINE.md)：云端 + 桌面端
-- [Postgres 迁移](02-architecture/POSTGRES-MIGRATION.md)
-- [可观测](03-design/OBSERVABILITY.md)
-- [HA 演练](03-design/HA-DRILL.md)
+先读根 README 的以下章节：
 
-## 3. 产品与体验设计（怎么用）
+1. `v3.1 核心对象`：对象语义、唯一写入口与硬约束；
+2. `应用中心、部署与文件`：App Center、Release/Deployment、FileSpace；
+3. `当前能力与阶段状态`：P0 真实、P0 壳、进行中与 P1 规划；
+4. `路线图`：M4b1/M4b2a/M4b2b/M4c/M4d/M5/M6/M7 的依赖顺序。
 
-- [产品设计](03-design/PRODUCT-DESIGN.md)：信息架构、页面、对象
-- [UX 设计](03-design/UX-DESIGN.md)：原则、组件、状态、可访问性
-- [设计系统](03-design/DESIGN-SYSTEM.md)
+补充设计与 UX 文档：
+
+- [产品指引](PRODUCT-GUIDE.md)
 - [信息架构](03-design/IA.md)
+- [产品设计](03-design/PRODUCT-DESIGN.md)
+- [UX 设计](03-design/UX-DESIGN.md)
+- [设计系统](03-design/DESIGN-SYSTEM.md)
 
-## 4. 评审与交付（怎么验证）
+## 3. 架构与安全
 
-- [测试方案](04-reviews/TEST-PLAN.md)
-- [重构方案](04-reviews/REFACTOR-PLAN.md)
-- [完成度审计](04-reviews/COMPLETION-AUDIT.md)
+- [架构决策记录 ADR](02-architecture/adr/README.md)
+- [控制面实现说明](02-architecture/services/CONTROL-PLANE-IMPLEMENTATION.md)
+- [工作流设计](02-architecture/services/WORKFLOW.md)
+- [部署架构](02-architecture/deploy/DEPLOYMENT.md)
+- [AI 网关](02-architecture/deploy/AI-GATEWAY.md)
+- [双引擎](02-architecture/DUAL-ENGINE.md)
+- [PostgreSQL 迁移](02-architecture/POSTGRES-MIGRATION.md)
+
+## 4. 交付、测试与运维
+
+- [本地部署](05-delivery/LOCAL-DEPLOYMENT.md)
+- [测试方案](05-delivery/TEST-PLAN.md)
+- [验收清单](05-delivery/ACCEPTANCE.md)
+- [运行手册](05-delivery/RUNBOOK.md)
+- [G6/G7 检查清单](05-delivery/G6-G7-CHECKLIST.md)
 - [交付证据](05-delivery)
 
-## 5. 关键结论
+质量门禁至少包含：
 
-1. **产品主线**：需求 → 编排 → 执行 → 审批 → 交付 → 洞察。
-2. **核心对象**：Role / SOP / Legion / Requirement / LegionRun / Approval。
-3. **模块边界**：编排、能力、交付、治理、洞察。
-4. **当前最大问题**：模块与概念重叠、执行是模拟、持久化分裂。
-5. **重构策略**：先收口 IA 与领域模型，再接真实执行与 HA。
+- `bun run test:all` 与 workspace typecheck；
+- PostgreSQL 真库 RLS / 跨租户 / Team ACL 断言；
+- GitHub CI run；
+- `bun run lint`、`bun run check:license`、部署配置校验；
+- 候选 commit SHA、API/DB 断言、OpenAPI/路由快照与失败注入证据。
 
-> 文档变更请同步 README 与相关架构图，避免“代码已改、文档未改”。
+## 5. 研究、评审与历史资料
+
+以下目录保留项目演进过程，可能包含已失效的产品叙事或阶段结论。它们不是当前产品导航，也不能替代根 README、架构文档与 Known Gaps：
+
+- [架构研究](02-architecture/research)
+- [评审记录](04-reviews)
+- [早期项目计划](00-program)
+- [商业与研究材料](01-research)
+
+## 6. 文档维护规则
+
+1. 当前能力只写 P0 真实、P0 壳 / 真实空态、进行中、P1 规划四种状态。
+2. 技术分层只用于说明内部职责，不作为用户导航。
+3. M2.5 代码合入不等于产品验收通过；Workspace entitlement 合入不等于真实 Pod 已交付。
+4. 不在 README 中把 Mock、假 running、假 Pod、页面可打开或容器可启动写成已完成能力。
+5. 代码、契约、部署方式或产品阶段变化时，同步根 README、架构、OpenAPI 与 Known Gaps。

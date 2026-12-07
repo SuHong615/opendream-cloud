@@ -48,17 +48,32 @@ function insertUsage(input: {
   orgId: string;
   userId: string;
   teamId: string | null;
+  workspaceId?: string | null;
+  modelId?: string | null;
   cost: number;
   requestId?: string;
+  occurredAt?: number;
 }): string {
   const id = randomId();
   const now = Date.now();
   harness.ctx.sqlite
     .query(
-      `INSERT INTO usage_records (id, org_id, user_id, team_id, request_id, tokens_input, tokens_output, tokens_reasoning,
-        cost_usd, occurred_at, ingested_at) VALUES (?, ?, ?, ?, ?, 100, 50, 0, ?, ?, ?)`,
+      `INSERT INTO usage_records (id, org_id, user_id, workspace_id, team_id, model_id, request_id, tokens_input,
+        tokens_output, tokens_reasoning, cost_usd, occurred_at, ingested_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 100, 50, 0, ?, ?, ?)`,
     )
-    .run(id, input.orgId, input.userId, input.teamId, input.requestId ?? randomId(), String(input.cost), now, now);
+    .run(
+      id,
+      input.orgId,
+      input.userId,
+      input.workspaceId ?? null,
+      input.teamId,
+      input.modelId ?? null,
+      input.requestId ?? randomId(),
+      String(input.cost),
+      input.occurredAt ?? now,
+      now,
+    );
   return id;
 }
 
@@ -178,6 +193,148 @@ describe("M3 usage / cost attribution", () => {
     expect(viewerReport.statusCode).toBe(403);
   });
 
+  test("D8-USAGE-01 every group_by returns an explicit structure and workspace keeps unattributed rows", async () => {
+    const adminEmail = email("usage-group-admin");
+    const admin = await devLogin(app, adminEmail);
+    const defaultTeam = harness.ctx.sqlite
+      .query<{ id: string }, [string]>("SELECT id FROM teams WHERE org_id = ? AND is_default = TRUE")
+      .get(admin.orgId)!.id;
+    const workspaceA = randomId();
+    const from = "2025-02-01T00:00:00.000Z";
+    const to = "2025-02-03T00:00:00.000Z";
+    const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+
+    insertUsage({
+      orgId: admin.orgId,
+      userId: admin.userId,
+      teamId: defaultTeam,
+      workspaceId: workspaceA,
+      modelId: "model-a",
+      cost: 1.25,
+      occurredAt: Date.parse("2025-02-02T05:06:07.000Z"),
+    });
+    insertUsage({
+      orgId: admin.orgId,
+      userId: admin.userId,
+      teamId: defaultTeam,
+      workspaceId: workspaceA,
+      modelId: "model-b",
+      cost: 2.5,
+      occurredAt: Date.parse("2025-02-02T06:07:08.000Z"),
+    });
+    insertUsage({
+      orgId: admin.orgId,
+      userId: admin.userId,
+      teamId: defaultTeam,
+      workspaceId: null,
+      modelId: "model-a",
+      cost: 3,
+      occurredAt: Date.parse("2025-02-02T07:08:09.000Z"),
+    });
+
+    type GroupItem = {
+      key: string;
+      org_id?: string;
+      team_id?: string;
+      user_id?: string;
+      email?: string | null;
+      model_id?: string;
+      workspace_id?: string;
+      bucket?: string;
+      unattributed?: boolean;
+      requests: number;
+      tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } };
+      cost_usd: string;
+    };
+    type UsageBody = {
+      group_by: string;
+      summary: { requests: number; cost_usd: string };
+      items: GroupItem[];
+    };
+    async function usage(groupBy: string): Promise<UsageBody> {
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/v1/usage?${query}&group_by=${groupBy}`,
+        headers: { cookie: admin.cookie },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json() as UsageBody;
+    }
+
+    const org = await usage("org");
+    expect(org.group_by).toBe("org");
+    expect(org.summary).toMatchObject({ requests: 3, cost_usd: "6.750000" });
+    expect(org.items).toHaveLength(1);
+    expect(org.items[0]).toMatchObject({
+      key: `org:${admin.orgId}`,
+      org_id: admin.orgId,
+      requests: 3,
+      cost_usd: "6.750000",
+    });
+
+    const team = await usage("team");
+    expect(team.items).toHaveLength(1);
+    expect(team.items[0]).toMatchObject({ team_id: defaultTeam, requests: 3, cost_usd: "6.750000" });
+
+    const user = await usage("user");
+    expect(user.items).toHaveLength(1);
+    expect(user.items[0]).toMatchObject({ user_id: admin.userId, email: adminEmail, requests: 3, cost_usd: "6.750000" });
+
+    const model = await usage("model");
+    expect(model.items).toHaveLength(2);
+    expect(model.items.find((item) => item.model_id === "model-a")).toMatchObject({ requests: 2, cost_usd: "4.250000" });
+    expect(model.items.find((item) => item.model_id === "model-b")).toMatchObject({ requests: 1, cost_usd: "2.500000" });
+
+    const workspace = await usage("workspace");
+    expect(workspace.items).toHaveLength(2);
+    expect(workspace.items.find((item) => item.workspace_id === workspaceA)).toMatchObject({
+      workspace_id: workspaceA,
+      unattributed: false,
+      requests: 2,
+      cost_usd: "3.750000",
+    });
+    expect(workspace.items.find((item) => item.workspace_id === "unattributed")).toMatchObject({
+      workspace_id: "unattributed",
+      unattributed: true,
+      requests: 1,
+      cost_usd: "3.000000",
+    });
+    const workspaceDetailSum = workspace.items.reduce((cost, item) => cost + Number(item.cost_usd), 0);
+    expect(workspaceDetailSum).toBeCloseTo(Number(org.items[0]!.cost_usd), 6);
+
+    const day = await usage("day");
+    expect(day.items).toHaveLength(1);
+    expect(day.items[0]).toMatchObject({ bucket: "2025-02-02T00:00:00.000Z", requests: 3, cost_usd: "6.750000" });
+
+    const hour = await usage("hour");
+    expect(hour.items).toHaveLength(3);
+    expect(new Set(hour.items.map((item) => item.bucket))).toEqual(new Set([
+      "2025-02-02T05:00:00.000Z",
+      "2025-02-02T06:00:00.000Z",
+      "2025-02-02T07:00:00.000Z",
+    ]));
+
+    const none = await usage("none");
+    expect(none.items).toEqual([]);
+
+    const dbRows = harness.ctx.sqlite
+      .query<{ workspace_id: string | null; cost_usd: string }, [string]>(
+        "SELECT workspace_id, cost_usd FROM usage_records WHERE org_id = ? ORDER BY occurred_at",
+      )
+      .all(admin.orgId);
+    expect(dbRows).toHaveLength(3);
+    const nullWorkspaceRows = dbRows.filter((row) => row.workspace_id === null);
+    expect(nullWorkspaceRows).toHaveLength(1);
+    expect(Number(nullWorkspaceRows[0]!.cost_usd)).toBe(3);
+
+    const invalid = await app.inject({
+      method: "GET",
+      url: `/api/v1/usage?${query}&group_by=workspace_typo`,
+      headers: { cookie: admin.cookie },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect((invalid.json() as { error: { code: string } }).error.code).toBe("validation_failed");
+  });
   test("M3-BACKFILL-01 legacy roles and usage team_id normalize idempotently", async () => {
     const admin = await devLogin(app, email("backfill-admin"));
     const owner = await invite(admin, "viewer");

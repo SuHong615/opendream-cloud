@@ -18,6 +18,16 @@
 export const TENANT_ROLES = ["org_admin", "team_admin", "builder", "operator", "viewer", "auditor"] as const;
 export type TenantRole = (typeof TENANT_ROLES)[number];
 
+/** Canonical tenant-role labels shared by control-plane contracts and the console UI. */
+export const ROLE_LABEL: Readonly<Record<TenantRole, string>> = {
+  org_admin: "组织管理员",
+  team_admin: "团队管理员",
+  builder: "构建者",
+  operator: "运维",
+  viewer: "查看者",
+  auditor: "审计员",
+};
+
 /** Legacy M1 values remain readable and are normalized in-process. */
 export const LEGACY_ROLE_ALIASES: Readonly<Record<string, TenantRole>> = {
   owner: "org_admin",
@@ -91,6 +101,7 @@ export const ORG_ADMIN_PERMISSIONS = [
   "capability.grant",
   "capability.use",
   "workspace.entitlement.read",
+  "workspace.entitlement.apply",
   "workspace.entitlement.approve",
   "workspace.entitlement.revoke",
   "workspace.entitlement.always_on",

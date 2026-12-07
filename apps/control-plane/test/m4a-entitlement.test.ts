@@ -37,7 +37,7 @@ interface ErrorBody {
   };
 }
 
-async function inviteRole(admin: AuthSession, role: Exclude<Role, "org_admin">): Promise<AuthSession> {
+async function inviteRole(admin: AuthSession, role: Role): Promise<AuthSession> {
   const address = email(`m4a-${role}`);
   const response = await app.inject({
     method: "POST",
@@ -173,7 +173,7 @@ describe("P0-M4a workspace entitlement API", () => {
     setQuotas(admin.orgId, teamId);
 
     const listStatus = { org_admin: 200, team_admin: 200, builder: 403, operator: 403, viewer: 403, auditor: 200 };
-    const meStatus = { org_admin: 404, team_admin: 404, builder: 404, operator: 403, viewer: 403, auditor: 404 };
+    const meStatus = { org_admin: 200, team_admin: 404, builder: 404, operator: 403, viewer: 403, auditor: 404 };
     for (const [role, session] of Object.entries(sessions) as Array<[Role, AuthSession]>) {
       const list = await app.inject({ method: "GET", url: "/api/v1/workspace-entitlements", headers: { cookie: session.cookie } });
       expect(list.statusCode).toBe(listStatus[role]);
@@ -188,7 +188,7 @@ describe("P0-M4a workspace entitlement API", () => {
         headers: headers(session),
         payload: {},
       });
-      expect(applied.statusCode).toBe(role === "builder" ? 201 : 403);
+      expect(applied.statusCode).toBe(role === "builder" ? 201 : role === "org_admin" ? 409 : 403);
       if (role === "builder") {
         const withdrawn = await app.inject({
           method: "DELETE",
@@ -380,6 +380,21 @@ describe("P0-M4a workspace entitlement API", () => {
     const admin = await devLogin(app, email("m4a-gate-admin"));
     const createBody = { display_name: "M4A Gate" };
 
+    const bootstrap = await app.inject({
+      method: "GET",
+      url: "/api/v1/workspace-entitlements/me",
+      headers: { cookie: admin.cookie },
+    });
+    expect(bootstrap.statusCode).toBe(200);
+    const bootstrapId = (bootstrap.json() as { id: string }).id;
+    const bootstrapRevoked = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace-entitlements/${bootstrapId}/revoke`,
+      headers: headers(admin),
+      payload: { reason: "M4A gate reset" },
+    });
+    expect(bootstrapRevoked.statusCode).toBe(200);
+
     const deniedCreate = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces",
@@ -391,10 +406,11 @@ describe("P0-M4a workspace entitlement API", () => {
     expect((deniedCreate.json() as ErrorBody).error.details?.apply_endpoint).toBe("/api/v1/workspace-entitlements");
 
     const target = await grantWorkspaceEntitlement(harness.ctx, admin, { state: "pending" });
+    const approver = await inviteRole(admin, "org_admin");
     const approved = await app.inject({
       method: "POST",
       url: `/api/v1/workspace-entitlements/${target.id}/approve`,
-      headers: headers(admin),
+      headers: headers(approver),
       payload: {},
     });
     expect(approved.statusCode).toBe(200);

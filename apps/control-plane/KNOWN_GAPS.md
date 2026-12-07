@@ -112,6 +112,9 @@
 
 ## 5. P0-M4a workspace entitlement deviations and follow-ups
 
+- New-org creator bootstrap: dev-login personal-org creation and `POST /api/v1/orgs` write the creator's active `workspace_entitlements` row against the default team in the same transaction as the org, owner membership, and team. The transaction also writes `workspace_entitlement.bootstrap`; any failure rolls back the entire new-org operation.
+- Joining an existing org through invitation, JIT, or SCIM does not bootstrap an entitlement. Enterprise members continue to use builder application plus org_admin/team_admin approval. `org_admin` can apply, but the API rejects self-approval with 403 and records an `authz.denied` audit event.
+
 - Approval source of truth is the `workspace_entitlements` row state plus `audit_logs`; the legacy `approvals` table is not enabled or written for this flow.
 - `always_on` currently reuses the existing `org_quotas.workspaces` and `team_quotas.workspaces` headroom plus a positive `team_quotas.budget_usd` as the conservative quota/budget gate. There is no dedicated always-on allocation or price field yet; missing quotas or exhausted headroom return HTTP 409 with `ws_quota_exceeded`.
 - Workspace creation and start require an active entitlement scoped to the workspace's team. After revocation, an existing workspace remains readable and can be stopped, but it cannot be started and no new personal workspace can be created. Viewer and auditor roles do not bypass this gate.

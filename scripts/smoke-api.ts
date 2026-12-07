@@ -4,10 +4,18 @@
 // Author: suhong
 /**
  * G4 API smoke: dev-login -> ensure -> ready -> access-ticket -> destroy -> cancel.
- * Usage: bun scripts/smoke-api.ts [baseUrl]  (default http://127.0.0.1:4001)
+ *
+ * Requires the real local stack. Start it from the repository root:
+ *   bun install
+ *   docker compose -f deploy/local/docker-compose.yml up -d --build
+ *   curl http://127.0.0.1:4000/healthz
+ *
+ * Then run:
+ *   bun scripts/smoke-api.ts [baseUrl]
+ * Default base URL: http://127.0.0.1:4000
  */
 
-const base = process.argv[2] ?? "http://127.0.0.1:4001";
+const base = process.argv[2] ?? "http://127.0.0.1:4000";
 const cookies = new Map<string, string>();
 let csrf = "";
 

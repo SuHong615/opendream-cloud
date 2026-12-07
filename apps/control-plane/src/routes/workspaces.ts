@@ -403,15 +403,18 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       });
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
+    if (existing.state === "deleting" || existing.state === "deleted") {
+      throw conflict("workspace is being deleted", "workspace_not_ready");
+    }
+    // A workspace that is already provisioned still requires a live entitlement before access.
+    // Stopped/error retries then run the lifecycle quota gate through beginWorkspaceStart.
+    await requireActiveWorkspaceEntitlement(ctx, request, principal, existing.team_id);
     if (existing.state === "stopped" || existing.state === "error") {
       const row = await beginWorkspaceStart(ctx, request, principal, existing);
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
     if (existing.state === "provisioning" || existing.state === "starting") {
       return reply.code(202).send(serializeWorkspace(ctx.env, existing));
-    }
-    if (existing.state === "deleting" || existing.state === "deleted") {
-      throw conflict("workspace is being deleted", "workspace_not_ready");
     }
     if (existing.state === "ready" || existing.state === "idle") {
       await markWorkspaceActivity(ctx.dbPort, existing.id);

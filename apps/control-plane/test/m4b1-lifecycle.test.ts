@@ -185,6 +185,17 @@ describe("P0-M4b1 workspace lifecycle", () => {
     const session = await devLogin(app, email("m4b1-quota"));
     setOrgRuntimeQuota(session.orgId, 0);
 
+    // dev-login now bootstraps a creator entitlement. Revoke it so this test still proves the
+    // M4a entitlement gate is evaluated before the M4b runtime quota gate.
+    const bootstrap = await grantWorkspaceEntitlement(harness.ctx, session);
+    const revokeBootstrap = await app.inject({
+      method: "POST",
+      url: `/api/v1/workspace-entitlements/${bootstrap.id}/revoke`,
+      headers: headers(session),
+      payload: { reason: "M4b1 entitlement-before-quota test" },
+    });
+    expect(revokeBootstrap.statusCode).toBe(200);
+
     const beforeEntitlement = await app.inject({
       method: "POST",
       url: "/api/v1/workspaces/me/ensure",

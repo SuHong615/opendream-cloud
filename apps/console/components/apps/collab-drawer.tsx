@@ -12,7 +12,7 @@ import {
   mockCollabSession,
 } from "@/lib/app-collab-mock";
 import {
-  ROLE_LABEL,
+  APP_ROLE_LABEL,
   type AppRole,
   type AppVersion,
   type CollabMessage,
@@ -352,7 +352,7 @@ export function CollabDrawer({
               </h2>
               <p className="mt-1 text-xs text-fg-tertiary">
                 基于 opencode 会话 · base {proposal?.base_version || currentVersion} · 我的角色：
-                {ROLE_LABEL[role]}
+                {APP_ROLE_LABEL[role]}
                 {localMode && " · 示例模式（DEV）"}
               </p>
             </div>
@@ -369,7 +369,7 @@ export function CollabDrawer({
           {!canEdit && (
             <div className="mt-3">
               <Banner tone="info">
-                你当前是{ROLE_LABEL[role]}，不能发起修改；可以查看对话与历史提案。
+                你当前是{APP_ROLE_LABEL[role]}，不能发起修改；可以查看对话与历史提案。
               </Banner>
             </div>
           )}
@@ -539,7 +539,7 @@ export function CollabDrawer({
             placeholder={
               canEdit
                 ? "描述要修改的内容，例如：把导出按钮改成 CSV，并加一行说明"
-                : `你当前是${ROLE_LABEL[role]}，不能发起修改`
+                : `你当前是${APP_ROLE_LABEL[role]}，不能发起修改`
             }
             value={input}
             onChange={(event) => setInput(event.target.value)}

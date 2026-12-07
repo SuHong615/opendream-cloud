@@ -12,6 +12,7 @@ import { canonicalRole, type TenantRole } from "../lib/permissions";
 import type { FastifyRequest } from "fastify";
 import { validateDbSession } from "./sessions";
 import { findUserByEmail as findIdentityByEmail, ensureUser } from "./identity";
+import { bootstrapWorkspaceEntitlement } from "../repositories/workspace-entitlements";
 
 export interface UserRecord {
   id: string;
@@ -168,6 +169,7 @@ export async function ensureDevIdentity(
         "INSERT INTO team_members (id, org_id, team_id, user_id, role, created_at) VALUES (?, ?, ?, ?, 'team_admin', ?)",
         [crypto.randomUUID(), orgId, teamId, userId, now],
       );
+      await bootstrapWorkspaceEntitlement(tx, { orgId, userId, teamId, now, source: "dev_login" });
     },
     { userId },
   );

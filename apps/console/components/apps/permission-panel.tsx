@@ -10,7 +10,7 @@ import { mockMemberDirectory, mockTeamDirectory } from "@/lib/app-collab-mock";
 import {
   APP_ROLE_ACTIONS,
   ROLE_DESC,
-  ROLE_LABEL,
+  APP_ROLE_LABEL,
   can,
   type AppMember,
   type AppRole,
@@ -128,7 +128,7 @@ export function PermissionPanel({
           item.id === member.id ? { ...item, role: nextRole } : item,
         ),
       );
-      toast(`已将 ${memberName(member)} 设为${ROLE_LABEL[nextRole]}`);
+      toast(`已将 ${memberName(member)} 设为${APP_ROLE_LABEL[nextRole]}`);
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "修改角色失败", "err");
     } finally {
@@ -258,7 +258,7 @@ export function PermissionPanel({
               {ROLES.map((item) => (
                 <tr key={item} className="border-t" style={{ borderColor: "var(--oc-border)" }}>
                   <td className="px-3 py-2">
-                    <span className="font-medium">{ROLE_LABEL[item]}</span>
+                    <span className="font-medium">{APP_ROLE_LABEL[item]}</span>
                     <span className="ml-1 text-fg-tertiary">
                       {ROLE_DESC[item]}
                     </span>
@@ -326,7 +326,7 @@ export function PermissionPanel({
             >
               {ROLES.map((item) => (
                 <option key={item} value={item}>
-                  {ROLE_LABEL[item]}
+                  {APP_ROLE_LABEL[item]}
                 </option>
               ))}
             </select>
@@ -375,7 +375,7 @@ export function PermissionPanel({
 
       {!manage && (
         <p className="mt-2 text-xs text-fg-tertiary">
-          你当前是{ROLE_LABEL[role]}，只能查看成员与权限；需要管理请邀请 owner/admin。
+          你当前是{APP_ROLE_LABEL[role]}，只能查看成员与权限；需要管理请邀请 owner/admin。
         </p>
       )}
 
@@ -469,7 +469,7 @@ export function PermissionPanel({
             >
               {ROLES.filter((item) => item !== "owner").map((item) => (
                 <option key={item} value={item}>
-                  {ROLE_LABEL[item]} · {ROLE_DESC[item]}
+                  {APP_ROLE_LABEL[item]} · {ROLE_DESC[item]}
                 </option>
               ))}
             </select>

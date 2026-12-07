@@ -1,162 +1,281 @@
-# 产品指引（Product Guide）
+# OpenDream Cloud 产品指引（v3.1）
 
-> **当前定位：Alpha / 可演示、可二次开发，不是生产级产品。**
-> 本版本没有完成高可用、真实企业 SSO、生产数据库、密钥托管、审计合规与容量验证；请勿直接承载生产流量。
+- 版本：v3.1
+- 日期：2026-12-07
+- 阶段：P0 Governed Platform Preview，非生产级
+- 产品口径：本文件与根 [README](../README.md)、[信息架构](03-design/IA.md) 一致
+- 能力口径：以当前 `main`、`docs/02-architecture/openapi.yaml`、验收证据和 [Known Gaps](../apps/control-plane/KNOWN_GAPS.md) 为准
 
-## 1. 一句话
+> 页面存在、容器可启动、目录已预留，都不自动代表对应业务闭环已经交付。本文明确区分 P0 真实、P0 壳/真实空态、进行中和 P1 规划。
 
-**OpenDream Cloud** 是一个以 [opencode](https://github.com/anomalyco/opencode) 为执行引擎的企业 AI 工程平台：
-为每个用户提供持久化云端工作区，并在此基础上提供模型中心、MCP 中心、Skill/Prompt 资产、应用中心、工作流、评测、实验、记忆、可观测、组织配额，以及**数字员工 / 专家小队**（Agent Workforce）。
+## 1. 产品是什么
 
-## 1.1 企业价值与落地场景
+OpenDream Cloud 是企业 AI 工作与开发平台。它把企业知识、模型、能力、MCP 工具、数字员工、Workflow、应用、数字军团和云端运行环境放进同一套身份、权限、审计和成本体系。
 
-企业需要的不是“另一个聊天框”，而是把模型、企业系统（MCP）、知识、流程、权限组合成**可治理、可复用、可计量的数字员工/专家小队**，嵌入现有业务系统。
+它解决四类问题：
 
-| 场景域 | 可落地场景 | 企业提效点 |
+1. **员工如何完成工作**：在 Work 中找到有权限的应用、员工或军团，发起 Task，查看 Run、Artifact、文件和审批。
+2. **Builder 如何交付 AI 能力**：在 Studio 中构建、测试、评测、发布不可变 Release，并部署到 shared 或 dedicated Runtime。
+3. **企业系统如何接入**：通过统一 MCP 网关连接文档库、OA、工单、CRM、数据库和现有 API，工具调用逐次授权与审计。
+4. **管理员如何治理**：统一管理组织、Team、角色、权限、模型、工具、文件、运行环境、配额、审计与成本。
+
+OpenDream Cloud 不是聊天框，也不是只服务开发者的单人 Agent 搭建器。它把“业务使用、构建交付、组织治理”分成三个外部门户，同时让 Cloud、Desktop、Mobile 围绕同一份云端事实协同。
+
+## 2. 产品结构
+
+### 2.1 四层业务
+
+| 业务层 | 用户 | 主要职责 |
 | --- | --- | --- |
-| 研发交付 | 需求拆解、编码、代码审查、测试生成、发布自查 | 缩短需求→合并→发布周期，减少重复劳动 |
-| 客户服务 | 工单分诊、知识检索、回复草稿、7×24 多语言 | 降低首响时间与单票成本，人工只做升级/兜底 |
-| 财务合规 | 发票抽取、对账、合同审查、付款审批 | AI 初筛 + 人工终审，缩短周期、降低错误 |
-| 数据决策 | 自然语言取数、经营周报、异常归因 | 业务自助取数，释放数据团队产能 |
-| HR/内部服务 | 入离职办理、政策问答、面试安排、IT 支持 | 高频流程自动化，提升员工体验 |
-| 销售/专业服务 | 投标方案、客户拜访简报、报价/合同初稿 | 资料整合与初稿提速，人做判断与客户关系 |
+| Work | 员工、业务使用者 | 使用应用/员工/军团，处理任务、结果、文件和审批 |
+| Studio | Builder、交付团队 | 构建、测试、评测、发布、部署与回滚 |
+| Library | 团队与组织 | 检索、复用和引用知识、模板、能力、模型、MCP 与已发布资产 |
+| Admin | Team Admin、Org Admin、Operator、Auditor | 治理身份、权限、工具、文件、运行、审计和成本 |
 
-**推荐试点方法**：
+Library 不是第四个外部门户，而是贯穿 Work、Studio、Admin 的共享资产层。
 
-1. 选 1–2 个高频、规则清晰、结果可校验、风险可控的场景；
-2. 用真实基线定义指标：节省工时、周期时间、自动解决率、人工接管率、风险事件；
-3. 2–4 周 POC（10–30 名种子用户）→ 4–8 周部门试点 → 规模化；
-4. 高风险动作（付款/合同/生产变更）始终保留人工门禁与全量审计。
+### 2.2 三个外部门户
 
-完整的场景库、ROI 测算示例、分阶段落地路径与企业级边界见 **[企业价值与 AI 落地场景](ENTERPRISE-VALUE.md)**。
+```text
+Work   —— 我要完成什么工作
+Studio —— 我要构建和交付什么 AI 能力
+Admin  —— 我要治理什么身份、权限、运行和风险
+```
 
-## 1.2 双引擎与门户
+内部技术分层不是导航。AgentCore、Harness、LoopForge、AgentLoop、mcp-hub、operator 只描述实现职责，不能直接变成 20 个用户入口。
 
-- **OpenDream Cloud**：托管工作区、应用中心、团队协作、治理与审计；
-- **OpenDream Code（桌面端）**：本地文件/终端/Git、本地 opencode 引擎，**不含应用中心**；模型与 MCP 从云端自动同步。
+### 2.3 三种终端
 
-控制台「设备与桌面端」可生成一次性配对码、查看/断开已连接设备。企业门户首页 `/` 展示双引擎介绍与下载，右上角「控制台」登录后进入原有全部功能。详见 [双引擎架构](02-architecture/DUAL-ENGINE.md)。
-
-## 1.3 LoopForge 编排模块与数字军团
-
-编排中心新增 **LoopForge 交付工作台** `/orchestration/loopforge`：以 SOP 为编制，把专家小队编成数字军团；需求进入后按 SOP 调度、人工门禁、评测与治理闭环，形成“需求 → 战役 → 交付 → 沉淀 → 更多需求”的业务飞轮。设计见 [LoopForge 整合设计](02-architecture/LOOPFORGE-INTEGRATION.md)。
-
-## 2. 目标用户与角色
-| 角色 | 典型诉求 | 平台能力 |
+| 终端 | 定位 | 权威边界 |
 | --- | --- | --- |
-| 开发者 | 随时打开 4C8G 工作区写代码、调用模型/MCP | 工作区、模型中心、MCP、Skill |
-| 平台管理员 | 接企业模型、管配额、审计 | 模型供应商、组织/配额、审计、可观测 |
-| 业务团队 | 不写代码也能用专家小队完成业务 | 数字员工、专家小队、工作流、应用中心 |
-| 质量/算法 | 评测、对比模型/Prompt | 评测中心、实验中心、Memory |
-| 外部客户 | 在企业应用内使用 AI 能力 | 应用分享、embed token、SSO（规划） |
+| Cloud Web | 完整 Work、Studio 与 Admin | 云端是唯一业务权威 |
+| Desktop | 本地文件、IDE/终端、设备能力、缓存与离线队列 | 不维护第二份租户配置和业务事实 |
+| Mobile | 任务、审批、通知、轻应用、文件查看、军团看板 | P1 只做查看、审批、通知；完整离线写入放 P2 |
 
-## 3. 功能地图| 模块 | 页面 | 服务/端口 | 说明 |
-| --- | --- | --- | --- |
-| 工作区 | `/workspaces` | control-plane :4000 + workspace :4096 | 4C8G、PVC 持久化、显式销毁 |
-| 模型中心 | `/models` | control-plane | 供应商 CRUD、密钥加密、连通测试、配置下发 |
-| MCP 中心 | `/mcp` | mcp-hub :4104 | 生命周期、版本/渠道、工具目录、EdDSA Ticket 网关 |
-| Skill 中心 | `/skills` | skill-center :4101 | 上传式新增、卡片分页、内容/代码/审查/调试/版本/启用六页签 |
-| Prompt 库 | `/prompts` | control-plane | 系统预置 + 组织自定义 |
-| 应用中心 | `/apps` | app-center :4103 | 权限/分享、协同修改、diff/审批/版本 |
-| 工作流 | `/workflows` | workflow-engine :4105 | DSL、11 模板、运行、人工任务、补偿 |
-| 数字员工 | `/employees` | agent-workforce :4106 | 岗位/技能/MCP/记忆/自治、Guardrails、版本快照 |
-| 专家小队 | `/squads` | agent-workforce :4106 | lead+members 编排、人工门禁、定时排班、运行时间线 |
-| 评测中心 | `/eval` | eval-center :4102 | 数据集、评估器、运行、报告 |
-| 实验中心 | `/experiments` | experiment-center :4108 | A/B 变体、指标、winner |
-| 记忆/经验 | `/memory` | memory-service :4107 | mem0 兼容内部面 + experience |
-| 可观测 | `/observability` | control-plane | 工作区/Token/成本/服务健康 |
-| 组织与配额 | `/org` | control-plane | 成员、角色、配额 |
-| 用量 | `/usage` | control-plane | requests/tokens/cost 汇总 |
-| 审计 | `/audit` | control-plane | 操作审计 |
+跨端同步使用设备注册、增量游标、幂等操作 ID 和冲突处理。权限撤销后，设备必须收到缓存清理指令。
 
-## 4. 快速开始
+## 3. 核心对象
 
-### 4.1 Docker（推荐体验）
-
-```bash
-cd deploy/local
-cp .env.example .env   # 按需修改
-docker compose up -d --build
-docker compose ps
-```
-
-访问：
-
-- 控制台：http://localhost:3000/login
-- 控制面：http://localhost:4000/healthz
-- 工作区网关：http://localhost:8080
-- MCP 网关：http://localhost:8080/mcp/v1/{orgSlug}/{serverSlug}
-
-**演示账号**：`lilei@xingyun.example`（开发登录，任意邮箱可创建新组织；演示账号已有工作区与 Mock 模型）。
-
-### 4.2 本地开发
-
-```bash
-bun install
-bun run --cwd apps/control-plane start   # :4000
-bun run --cwd apps/console dev           # :3000
-bun scripts/smoke-api.ts http://127.0.0.1:4000
-```
-
-## 5. 核心使用流程
-
-1. **接入模型**：模型中心 → 添加供应商（API Key 可选，本地推理可留空）→ 测试连通 → 设为默认；
-2. **绑定 MCP**：MCP 中心 → 新建/发布服务 → 创建 binding → 工作区获得工具；
-3. **创建 Skill/Prompt**：上传 SKILL.md/代码 → 审查 → 发布/启用；
-4. **使用数字员工/专家小队**：选择小队 → 输入目标 → 小队拆解/执行 → 人工门禁审批 → 交付物；
-5. **搭建工作流**：模板/DSL → 发布 → 运行 → 人工任务/补偿；
-6. **评测/实验**：数据集 + 评估器 → 运行 → 报告；实验中心对比变体；
-7. **应用协同**：应用中心创建 → 分享/协同 → 对话生成提案 → diff → 审批 → 新版本；
-8. **治理**：组织成员/配额、Guardrails、审计、可观测。
-
-## 6. 关键边界与已知限制（Alpha）
-
-| 领域 | 当前实现 | 生产要求 |
+| 对象 | 产品语义 | 唯一写入口 |
 | --- | --- | --- |
-| 数据 | 多数服务内存 store；control-plane SQLite | PostgreSQL + 迁移/备份/恢复 |
-| 身份 | dev-login；OIDC/SCIM 未接 | 企业 IdP、RBAC/ABAC、会话管理 |
-| 模型 | Mock/OpenAI 兼容；密钥 AES-GCM 本地 | KMS/Vault、租户级密钥 |
-| 工作流 | 轻量内存引擎 | Temporal + 持久化/重试/可观测 |
-| 数字员工 | 内存运行、mock LLM | 持久化、真实模型、配额/审计 |
-| 网关 | 本地 local-gateway + 模板 | Higress/agentgateway 真机 |
-| 高可用 | 单机 Docker | 多副本、PDB、HPA、灾备 |
-| 合规 | 基础审计 | 等保/审计留存/数据脱敏 |
-| 旧数字人 | avatar/RTC legacy，已下线导航 | 不属于数字员工能力 |
+| Org | 租户与数据隔离边界 | control-plane |
+| Team | 人的组织与授权域 | control-plane |
+| Workspace | Builder 的云端执行权益与工作区 | control-plane |
+| Digital Employee | 可发布的数字员工 | control-plane |
+| Workflow | 可发布、可运行、可治理的编排资产 | control-plane |
+| Application | 员工使用、Builder 构建、Admin 治理的应用 | control-plane |
+| Digital Legion | 场景级 AI 运营资源，显式绑定员工、工具、知识和应用 | control-plane |
+| Release | 员工/Workflow/应用/军团统一使用的不可变发布物 | control-plane，只追加 |
+| Deployment | shared 或 dedicated 的运行声明与状态 | control-plane 写，operator 执行并回写 |
+| Task / Run / Artifact | 工作请求、执行实例和结果 | control-plane |
+| MCP Connection / Tool / Policy | 企业系统连接、工具目录和调用策略 | control-plane；mcp-hub 只执行协议 |
+| FileSpace / CloudFile | 文件空间与文件元数据 | control-plane；对象存储保存内容 |
+| Device / SyncSession | 跨端设备与同步状态 | control-plane |
 
-详见 [COMPLETION-AUDIT.md](04-reviews/COMPLETION-AUDIT.md)。
+### 3.1 四条硬约束
 
-## 7. 目录结构
+- **Team 是人的授权域；Digital Legion 是 AI 运营资源**。Legion 没有成员树和角色体系，所有关系都进入显式 `legion_bindings`。
+- **Pod 不是产品对象**。用户管理 Deployment；Pod 只是 `deployment.mode=dedicated` 的实现投影。
+- **Release 不可变**。暂停阻止新 Run，回滚切换旧 Release，热修创建新 Release；历史 Run、Artifact 和审计不删除。
+- **MCP 工具默认拒绝**。决策链是 org policy → tool policy → grant；客户端自报的 `x-oc-*` 身份头不可信。
 
-```
-apps/
-  console/            Next.js 控制台
-  control-plane/      控制面 API（认证/工作区/模型/MCP/应用/审计/配额）
-services/
-  mcp-hub/            MCP Registry + 网关
-  skill-center/       Skill 资产
-  eval-center/        评测
-  experiment-center/  实验
-  app-center/         应用权限/协同
-  workflow-engine/    工作流
-  agent-workforce/    数字员工/专家小队
-  memory-service/     记忆/经验
-  local-gateway/      本地工作区网关
-  mock-model/         本地模型占位
-  workspace-operator/ K8s Operator（Go）
-packages/
-  shared/             共享库
-  schema/             工作流 DSL Schema/校验器
-deploy/
-  local/              本地 Docker Compose
-  gateway/            Gateway API / Higress 模板
-docs/                 产品/架构/交付/评审文档
-scripts/              开发/验证/工具脚本
-tests/                单测/契约/E2E
+## 4. 主业务链
+
+```text
+业务场景
+→ Digital Employee / Workflow / Application / Digital Legion
+→ 测试与评测
+→ 不可变 Release
+→ shared / dedicated Deployment
+→ Task → Run → Artifact
+→ Work 使用、Library 复用、Admin 治理
+→ Cloud / Desktop / Mobile 连续协作
 ```
 
-## 8. 版权与许可
+### 4.1 员工使用
 
-- 自研代码：**Apache License 2.0**（`LICENSE`），作者 **suhong**；
-- 第三方组件：遵循各自许可证，见 `THIRD_PARTY_NOTICES.md`；
-- 上游 OpenCode：MIT，见其仓库 LICENSE；
-- 本项目不是 OpenCode 官方发行版。
+1. 进入 Work，看到有权限的应用、员工、军团和待办；
+2. 无权限时申请权益，不出现可点击的假入口；
+3. 发起 Task 时固定当前 Release、Team、授权上下文和输入；
+4. 离开页面后任务继续，Run 状态与审批通过通知和任务中心恢复；
+5. 成功生成 Artifact/CloudFile；失败保留原因、Run 历史和重试入口。
+
+### 4.2 Builder 交付
+
+1. 在 Studio 创建员工、Workflow、应用或军团项目；
+2. 绑定模型策略、知识、MCP 工具、文件空间和输入输出契约；
+3. 运行测试与评测，未通过门禁不能发布；
+4. 创建 Release draft，通过 publish 形成不可变 Release；
+5. 选择 shared/dedicated Runtime Profile 创建 Deployment；
+6. 使用状态、事件、成本与审计查看运行，必要时停止、回滚或安全删除。
+
+### 4.3 管理员治理
+
+1. 接入企业 IdP、域名、SCIM/JIT 和 Team；
+2. 配置角色、ACL、资源 grant、权益和配额；
+3. 接入模型、能力与 MCP，配置策略、审批点和凭证；
+4. 管理 Runtime、FileSpace、留存、扫描和配额；
+5. 通过审计和成本查看谁在何时用什么版本做了什么，发现越权与异常。
+
+### 4.4 数字军团首个场景
+
+P1 的首个纵向闭环固定为 **企业知识运营数字军团**：
+
+```text
+知识接入 → 数字员工 → Workflow → 知识应用 → Release
+→ shared + dedicated Deployment → 员工发起 Task
+→ MCP 工具调用 → Artifact/CloudFile → 手机审批
+→ 审计、成本、暂停与回滚
+```
+
+军团的成员、工具、知识和应用必须逐项显式绑定到已发布 Release，不能根据 Team 成员关系自动推断工具权限。
+
+## 5. 应用中心、Release、Deployment 与文件
+
+### 5.1 应用中心
+
+- 使用面：`/work/apps`；
+- 构建面：`/studio/apps`；
+- 治理面：Admin；
+- 旧 `/apps` 按权限重定向，不保留两套产品入口；
+- 应用可见性支持 private/team/org，对外分享后续另行定义；
+- 权限拆分：`app.read/use/create/manage/publish/deploy` 与 `app.deployment.read/manage`；
+- `app.publish` 只发布 Release，`app.deploy` 只创建/重建 Deployment，状态、停止、回滚和删除归 `app.deployment.read/manage`。
+
+### 5.2 Release
+
+```text
+draft → building → testing → evaluated → published → deprecated
+```
+
+发布后的内容哈希、模型、知识、工具、权限、评测和依赖版本不可修改。发布后进入 Work 的必须是已授权且当前有效的 Release。
+
+### 5.3 Deployment
+
+```text
+queued → provisioning → deploying → running
+                              ├→ degraded
+                              ├→ stopped
+                              ├→ failed
+                              └→ deleted
+```
+
+- shared：请求级隔离，适合标准云服务；
+- dedicated：独立 Pod、PVC、NetworkPolicy、ResourceQuota，适合独立运行要求；
+- 两者共用 Deployment 契约，只差 Runtime Profile；
+- UI 不提供裸 Pod CRUD，不把 Kubernetes 对象当成产品对象；
+- 删除与销毁必须有二次确认、留存策略和审计。
+
+### 5.4 FileSpace
+
+- 文件空间覆盖个人、Team、项目、应用和 Deployment 范围；
+- RLS 到 org，空间内部用 ACL 与归属隔离；
+- P0 只做空间注册壳与只读列表；
+- P1 做上传、版本、扫描、共享与授权读取；
+- 删除 Deployment 时按 retention 保留、快照或销毁；
+- 对象存储只保存内容，元数据和授权以 control-plane 为准。
+
+## 6. MCP 与企业系统
+
+目标是做企业级 MCP 网关，而不是只做工具目录：
+
+- Connection：凭证、网络、健康、归属和版本；
+- Tool：从连接同步的工具定义、输入输出 schema 与风险标签；
+- Policy：组织策略、工具策略、审批和限流；
+- Grant：到 Team/User 的有效授权；
+- Invocation：运行期逐次鉴权、参数校验、票据、审计和成本；
+- mcp-hub：只做协议适配、连接与执行，不拥有策略事实。
+
+工具默认拒绝。高风险写操作必须审批；跨租户访问返回 404；同租户越权返回 403 并记录 `authz.denied`。
+
+## 7. 当前能力与阶段状态
+
+### 7.1 P0 真实
+
+- 身份、会话、组织切换、六角色、Team ACL；
+- `org_id`/`team_id` 与 PostgreSQL FORCE RLS；
+- 能力目录、授权主体、模型策略、成本归属；
+- Workspace entitlement、创建/启动 gate、配额和审计；
+- 部署配置门禁、生产密钥护栏和 CI workspace typecheck；
+- 基础审计与用量/成本。
+
+### 7.2 P0 壳与真实空态
+
+- App Center；
+- Digital Employee；
+- Digital Legion；
+- MCP Connection/Tool；
+- FileSpace 只读列表；
+- Deployment/Runtime 列表。
+
+壳页面必须调用真实 API，返回真实空集合或未实现状态；不得用全局 mock、示例业务数据或假 running 填充。
+
+### 7.3 尚未交付的主链
+
+- App/Release/Deployment 完整控制面契约与安全执行；
+- operator 的 dedicated Pod 真实执行；
+- MCP 全链路与写工具审批；
+- FileSpace 上传、版本、扫描与共享；
+- v3.1 Work/Studio/Library/Admin UI；
+- Mobile/Desktop 完整协同与离线写入。
+
+具体里程碑和依赖以根 README 的路线图和当前 PR/验收证据为准。
+
+## 8. 安全与治理边界
+
+- shared 模式依赖 PostgreSQL FORCE RLS、控制面授权和会话隔离；
+- dedicated 模式使用独立 namespace、Pod、PVC、NetworkPolicy、ResourceQuota；
+- 生产必须显式注入 `SESSION_SECRET`、`APIKEY_PEPPER`、`TICKET_SECRET`、`MODEL_SECRET_KEY`、`MEMORY_API_KEY`，不得使用开发默认值；
+- 内部服务身份使用签名票据或受信身份网关，客户端入站 `x-oc-*` 头必须剥离；
+- 管理员和 auditor 也受审计约束；
+- Mock 仅用于测试或显式开发模式，生产 fail closed。
+
+## 9. 双模部署
+
+同一份代码、同一个 Helm Chart，通过两套 values profile 交付：
+
+| 模式 | 用途 | 差异 |
+| --- | --- | --- |
+| shared | 标准云服务 | 多租户共用控制面与数据面，依赖 RLS 与授权隔离 |
+| dedicated | 大客户独立实例 | 独立 Helm release、数据库、对象存储、密钥和网络可按合同隔离 |
+
+shared/dedicated 不维护两份代码或两份领域模型。双模部署是交付形态，不等于当前已达到生产级高可用和合规认证。
+
+## 10. 关键指标
+
+产品指标必须从真实 Task/Run/Artifact 和审计计算：
+
+- 首个有用任务完成时间；
+- 应用/员工/军团的成功率、失败率、人工接管率；
+- Builder 从创建到首个发布 Release 的时间；
+- Deployment 可用率、MTTR、回滚时间；
+- MCP 工具调用成功率、拒绝率、审批等待时间；
+- 每 Task/Run 的成本与单位产出成本；
+- 跨团队越权尝试、阻断与审计覆盖；
+- 桌面/移动审批的及时率和冲突率。
+
+不以页面数、Agent 数、模型接入数或 Demo 次数替代业务结果。
+
+## 11. P1 已确认业务决策
+
+2026-12-07 owner 已确认以下 P1 业务范围：
+
+| 决策 | 确认结果 | 执行含义 |
+|---|---|---|
+| 首个真实 MCP 系统 | 文档库 | P1 先接检索、读取类只读工具；写入类工具走逐次授权与审批后再开放 |
+| 应用构建深度 | Agent App + Workflow App | Studio P1 只交付两类可治理应用；低代码/全代码构建放 P3 |
+| Desktop/Mobile P1 边界 | 查看、审批、通知、轻应用 | 完整离线写入放 P2，Cloud 始终是唯一权威 |
+| 试点 region 与数据驻留 | 上海 | 对象存储、备份与运行面同境，跨 region 不进入 P1 |
+| Workspace 与 Dedicated Pod 权益 | 分层套餐 | 基础层含 Workspace；高阶层叠加 Dedicated Pod 配额与运行保障 |
+
+这些决定不改变对象契约，但必须进入 M4b/M4c/M4d 的实现与验收；v3 UI 仍需在相关契约冻结后启动。
+
+## 12. 快速开始与文档
+
+本机与部署步骤见根 [README](../README.md) 和 [本地部署](05-delivery/LOCAL-DEPLOYMENT.md)。产品文档先读：
+
+1. [信息架构 v3.1](03-design/IA.md)
+2. [UX 设计 v3.1](03-design/UX-DESIGN.md)
+3. [总体架构](02-architecture/ARCHITECTURE.md)
+4. [安全模型](02-architecture/SECURITY.md)
+5. [Known Gaps](../apps/control-plane/KNOWN_GAPS.md)

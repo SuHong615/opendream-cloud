@@ -4,6 +4,7 @@
 import type { AppContext } from "../context";
 import type { DatabasePort } from "../db/port";
 import { randomId } from "../lib/crypto";
+import { writeAuditInTransaction } from "../services/audit";
 
 /** P0-M4a persistence for user-scoped workspace entitlements. */
 export interface WorkspaceEntitlementRow {
@@ -24,6 +25,40 @@ export interface WorkspaceEntitlementRow {
 
 export interface WorkspaceEntitlementWithTeam extends WorkspaceEntitlementRow {
   team_name: string;
+}
+
+/**
+ * New-org creator bootstrap. This intentionally accepts the caller's transaction so the
+ * entitlement and its audit event commit or roll back with the org, owner membership and team.
+ */
+export async function bootstrapWorkspaceEntitlement(
+  tx: DatabasePort,
+  input: {
+    orgId: string;
+    userId: string;
+    teamId: string;
+    now: number;
+    source: "dev_login" | "org_create";
+  },
+): Promise<string> {
+  const id = randomId();
+  await tx.run(
+    `INSERT INTO workspace_entitlements
+      (id, org_id, user_id, team_id, state, always_on, requested_at, decided_at, decided_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'active', FALSE, ?, ?, ?, ?, ?)`,
+    [id, input.orgId, input.userId, input.teamId, input.now, input.now, input.userId, input.now, input.now],
+  );
+  await writeAuditInTransaction(tx, {
+    orgId: input.orgId,
+    actorType: "user",
+    actorId: input.userId,
+    action: "workspace_entitlement.bootstrap",
+    resourceType: "workspace_entitlement",
+    resourceId: id,
+    outcome: "success",
+    detail: { team_id: input.teamId, user_id: input.userId, source: input.source },
+  });
+  return id;
 }
 
 const SELECT_WITH_TEAM = `

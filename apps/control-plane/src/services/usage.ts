@@ -158,29 +158,61 @@ export function summarize(rows: UsageRecordRow[]): UsageAggregate {
   return rows.reduce((acc, row) => accumulate(acc, row), emptyAggregate());
 }
 
-export type UsageGroupBy = "team" | "user" | "model";
+export type UsageGroupBy = "org" | "team" | "user" | "model" | "workspace" | "day" | "hour" | "none";
 
 export interface UsageGroup {
   key: string;
+  org_id?: string;
   team_id?: string;
   team_name?: string;
   user_id?: string;
   model_id?: string;
+  workspace_id?: string;
+  bucket?: string;
   unattributed?: boolean;
   requests: number;
   tokens: UsageAggregate["tokens"];
   cost_usd: string;
 }
 
-export function groupUsage(rows: AttributedUsageRow[], groupBy: UsageGroupBy, users: Map<string, string>): UsageGroup[] {
+function utcBucketStart(occurredAt: number, groupBy: "day" | "hour"): number {
+  const size = groupBy === "day" ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+  return Math.floor(occurredAt / size) * size;
+}
+
+function workspaceGroupId(row: AttributedUsageRow): string {
+  return row.workspace_id?.trim() || "unattributed";
+}
+
+function usageGroupKey(row: AttributedUsageRow, groupBy: Exclude<UsageGroupBy, "org" | "none">): string {
+  if (groupBy === "team") return `team:${row.attributed_team_id}`;
+  if (groupBy === "user") return `user:${row.user_id ?? ""}`;
+  if (groupBy === "model") return `model:${row.model_id ?? ""}`;
+  if (groupBy === "workspace") return `workspace:${workspaceGroupId(row)}`;
+  return `${groupBy}:${new Date(utcBucketStart(row.occurred_at, groupBy)).toISOString()}`;
+}
+
+export function groupUsage(
+  rows: AttributedUsageRow[],
+  groupBy: UsageGroupBy,
+  users: Map<string, string>,
+  orgId = "",
+): UsageGroup[] {
+  if (groupBy === "none") return [];
+  if (groupBy === "org") {
+    const agg = summarize(rows);
+    return [{
+      key: `org:${orgId}`,
+      org_id: orgId,
+      requests: agg.requests,
+      tokens: agg.tokens,
+      cost_usd: agg.cost.toFixed(6),
+    }];
+  }
+
   const groups = new Map<string, { group: UsageGroup; agg: UsageAggregate }>();
   for (const row of rows) {
-    const key =
-      groupBy === "team"
-        ? `team:${row.attributed_team_id}`
-        : groupBy === "user"
-          ? `user:${row.user_id ?? ""}`
-          : `model:${row.model_id ?? ""}`;
+    const key = usageGroupKey(row, groupBy);
     let entry = groups.get(key);
     if (!entry) {
       const base: UsageGroup = {
@@ -196,8 +228,13 @@ export function groupUsage(rows: AttributedUsageRow[], groupBy: UsageGroupBy, us
       } else if (groupBy === "user") {
         base.user_id = row.user_id ?? "";
         base.team_id = row.attributed_team_id;
-      } else {
+      } else if (groupBy === "model") {
         base.model_id = row.model_id ?? "";
+      } else if (groupBy === "workspace") {
+        base.workspace_id = workspaceGroupId(row);
+        base.unattributed = base.workspace_id === "unattributed";
+      } else {
+        base.bucket = new Date(utcBucketStart(row.occurred_at, groupBy)).toISOString();
       }
       entry = { group: base, agg: emptyAggregate() };
       groups.set(key, entry);
