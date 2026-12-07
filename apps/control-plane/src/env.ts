@@ -100,6 +100,11 @@ const envSchema = z.object({
   DESTROY_COOLDOWN_MIN: z.coerce.number().int().min(5).max(1440).default(5),
   /** 仅测试用：覆盖冷却期毫秒数（生产不设置，始终用分钟配置） */
   DESTROY_COOLDOWN_MS: z.coerce.number().int().min(10).max(86_400_000).optional(),
+  /** Runtime adapter. Production must explicitly select k8s; mock is test/dev only. */
+  PROVISIONER: z.enum(["mock", "k8s"]).default("mock"),
+  /** Idle shutdown threshold and sweep cadence. */
+  WORKSPACE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(15 * 60_000),
+  WORKSPACE_IDLE_SWEEP_MS: z.coerce.number().int().min(100).max(3_600_000).default(60_000),
   MOCK_PROVISION_MS: z.coerce.number().int().min(0).max(60_000).default(120),
   PUBLIC_BASE_URL: z.string().url().default("http://localhost:4000"),
   WORKSPACE_HOST_SUFFIX: z.string().default("ws.opencode.local"),
@@ -127,6 +132,9 @@ export function loadEnv(input: NodeJS.ProcessEnv = process.env): Env {
   }
   if (parsed.data.NODE_ENV === "production" && parsed.data.ALLOW_DEV_LOGIN) {
     throw new Error("ALLOW_DEV_LOGIN must be disabled in production");
+  }
+  if (parsed.data.NODE_ENV === "production" && parsed.data.PROVISIONER === "mock") {
+    throw new Error("PROVISIONER=mock is not allowed in production; select PROVISIONER=k8s");
   }
   if (parsed.data.NODE_ENV === "production" && parsed.data.OIDC_MOCK) {
     throw new Error("OIDC_MOCK must be disabled in production");

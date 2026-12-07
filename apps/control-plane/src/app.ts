@@ -12,8 +12,11 @@ import { migrate } from "./db/migrate";
 import { migratePostgres } from "./db/postgres-migrate";
 import { seedDev } from "./db/seed";
 import { MockProvisioner } from "./provisioner/mock";
+import { K8sProvisioner } from "./provisioner/k8s";
 import type { Provisioner } from "./provisioner/types";
 import { mockHookTransition, registerWorkspaceRoutes } from "./routes/workspaces";
+import { confirmWorkspaceSnapshot } from "./services/workspaces";
+import { startWorkspaceIdleSweeper } from "./services/workspace-idle";
 import { registerWorkspaceEntitlementRoutes } from "./routes/workspace-entitlements";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerIdentityAdminRoutes } from "./routes/identity";
@@ -126,7 +129,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/model-providers/:providerId/sync" },
   { method: "POST", path: "/api/v1/model-providers/:providerId/activate" },
   { method: "GET", path: "/api/v1/model-config/preview" },
-  // v3 MCP（registry/lifecycle/bindings 转发 mcp-hub；policy/audit 本地）
+  // v3 MCP锛坮egistry/lifecycle/bindings 杞彂 mcp-hub锛沺olicy/audit 鏈湴锛?
   { method: "GET", path: "/api/v1/mcp-servers" },
   { method: "POST", path: "/api/v1/mcp-servers" },
   { method: "GET", path: "/api/v1/mcp-servers/:serverId" },
@@ -158,7 +161,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/mcp-bindings/:bindingId/ticket" },
   { method: "GET", path: "/api/v1/mcp-oauth/callback" },
   { method: "GET", path: "/api/v1/mcp-call-logs" },
-  // v3 App Center 门面（路径通配转发 app-center；ACL 在 app-center）
+  // v3 App Center 闂ㄩ潰锛堣矾寰勯€氶厤杞彂 app-center锛汚CL 鍦?app-center锛?
   { method: "GET", path: "/api/v1/apps" },
   { method: "POST", path: "/api/v1/apps" },
   { method: "GET", path: "/api/v1/apps/*" },
@@ -166,7 +169,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "PATCH", path: "/api/v1/apps/*" },
   { method: "PUT", path: "/api/v1/apps/*" },
   { method: "DELETE", path: "/api/v1/apps/*" },
-  // v3 workflow-engine / digital-human 门面（通配转发，具体路径见 openapi 1.1）
+  // v3 workflow-engine / digital-human 闂ㄩ潰锛堥€氶厤杞彂锛屽叿浣撹矾寰勮 openapi 1.1锛?
   { method: "*", path: "/api/v1/workflows/*" },
   { method: "*", path: "/api/v1/workflow-runs/*" },
   { method: "*", path: "/api/v1/workflow-templates/*" },
@@ -175,17 +178,17 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "*", path: "/api/v1/workflow-instances/*" },
   { method: "*", path: "/api/v1/workflow-versions/*" },
   { method: "*", path: "/api/v1/dh/*" },
-  // v3 评测中心门面（eval-* 通配转发；evaluator 为 MVP extension）
+  // v3 璇勬祴涓績闂ㄩ潰锛坋val-* 閫氶厤杞彂锛沞valuator 涓?MVP extension锛?
   { method: "*", path: "/api/v1/eval-datasets/*" },
   { method: "*", path: "/api/v1/eval-runs/*" },
   { method: "*", path: "/api/v1/eval-evaluators/*" },
   { method: "GET", path: "/api/v1/workflow-service/health" },
   { method: "GET", path: "/api/v1/digital-human/health" },
-  // M5 eval 门面（eval.ts）
+  // M5 eval 闂ㄩ潰锛坋val.ts锛?
   { method: "*", path: "/api/v1/eval-datasets/*" },
   { method: "*", path: "/api/v1/eval-runs/*" },
   { method: "*", path: "/api/v1/eval-evaluators/*" },
-  // M5 observability / organizations（m5.ts）
+  // M5 observability / organizations锛坢5.ts锛?
   { method: "GET", path: "/api/v1/observability/overview" },
   { method: "GET", path: "/api/v1/observability/timeseries" },
   { method: "GET", path: "/api/v1/organizations/current" },
@@ -195,7 +198,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "DELETE", path: "/api/v1/organizations/current/members/:memberId" },
   { method: "GET", path: "/api/v1/organizations/current/quotas" },
   { method: "PUT", path: "/api/v1/organizations/current/quotas" },
-  // M5 memory / experience 门面（代理 MEMORY_URL，公开路径）
+  // M5 memory / experience 闂ㄩ潰锛堜唬鐞?MEMORY_URL锛屽叕寮€璺緞锛?
   { method: "*", path: "/api/v1/memories" },
   { method: "*", path: "/api/v1/memories/*" },
   { method: "*", path: "/api/v1/experiences" },
@@ -278,15 +281,21 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
     provisioner: undefined as unknown as Provisioner,
   } satisfies AppContext;
 
-  ctx.provisioner = new MockProvisioner(
-    {
-      transition: (workspaceId, from, to, opts) => mockHookTransition(ctx, workspaceId, from, to, opts),
-    },
-    env.MOCK_PROVISION_MS,
-  );
+  if (env.NODE_ENV === "production" && env.PROVISIONER !== "k8s") {
+    throw new Error("production requires PROVISIONER=k8s");
+  }
+  const provisionerHooks = {
+    transition: (workspaceId: string, from: Parameters<typeof mockHookTransition>[2], to: Parameters<typeof mockHookTransition>[3], opts?: Parameters<typeof mockHookTransition>[4]) =>
+      mockHookTransition(ctx, workspaceId, from, to, opts),
+    confirmSnapshot: (workspaceId: string, snapshotId: string) => confirmWorkspaceSnapshot(ctx.dbPort, workspaceId, snapshotId),
+  };
+  ctx.provisioner = env.PROVISIONER === "k8s"
+    ? new K8sProvisioner()
+    : new MockProvisioner(provisionerHooks, env.MOCK_PROVISION_MS);
+  const stopIdleSweeper = startWorkspaceIdleSweeper(ctx);
 
-  // 启动即写一次 opencode 配置（compose 共享卷场景，workspace 首启即可用；失败只记日志）。
-  // PostgreSQL 模式下没有跨租户启动上下文，配置在模型中心变更时按 org 写入，避免越权读取。
+  // 鍚姩鍗冲啓涓€娆?opencode 閰嶇疆锛坈ompose 鍏变韩鍗峰満鏅紝workspace 棣栧惎鍗冲彲鐢紱澶辫触鍙鏃ュ織锛夈€?
+  // PostgreSQL 妯″紡涓嬫病鏈夎法绉熸埛鍚姩涓婁笅鏂囷紝閰嶇疆鍦ㄦā鍨嬩腑蹇冨彉鏇存椂鎸?org 鍐欏叆锛岄伩鍏嶈秺鏉冭鍙栥€?
   if (!usePostgres) {
     const firstOrg = database.sqlite
       .query<{ id: string }, []>("SELECT id FROM orgs WHERE status = 'active' ORDER BY created_at LIMIT 1")
@@ -328,7 +337,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
     reply.header(HEADER_REQUEST_ID, id);
   });
 
-  // 允许无 body 的 POST（test/sync/activate 等）在 content-type: application/json 时按 {} 处理
+  // 鍏佽鏃?body 鐨?POST锛坱est/sync/activate 绛夛級鍦?content-type: application/json 鏃舵寜 {} 澶勭悊
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => {
     const text = typeof body === "string" ? body : String(body ?? "");
     if (text.trim() === "") return done(null, {});
@@ -426,7 +435,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   startOutboxPublisher(ctx);
 
   app.addHook("onClose", async () => {
-    await stopOutboxPublisher();
+    stopIdleSweeper();    await stopOutboxPublisher();
     await dbPort.close();
     if (!usePostgres) database.sqlite.close();
   });

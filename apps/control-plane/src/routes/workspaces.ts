@@ -7,9 +7,10 @@ import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import { randomId } from "../lib/crypto";
 import { ApiError, conflict, forbidden, notFound } from "../lib/errors";
-import { auditFromRequest } from "../services/audit";
+import { auditFromRequest, writeAudit, writeAuditAsync } from "../services/audit";
 import {
   cancelWorkspaceDestroy,
+  confirmWorkspaceSnapshot,
   createMockVirtualKey,
   ensureOwnedWorkspace,
   findWorkspace,
@@ -17,19 +18,24 @@ import {
   insertWorkspaceRow,
   isWorkspaceTeamMember,
   listWorkspacesForPrincipal,
+  markWorkspaceActivity,
   resolveAttributedTeamId,
   serializeWorkspace,
   requestWorkspaceDestroy,
   serializeWorkspaceForRole,
+  startWorkspace,
+  stopWorkspace,
   transition,
   updateWorkspaceSettings,
   workspaceEvents,
-  workspaceMaxReached,
   type CreateWorkspaceInput,
   type WorkspaceRow,
 } from "../services/workspaces";
 import { issueWorkspaceTicket } from "../services/tickets";
 import { hasActiveWorkspaceEntitlement } from "../repositories/workspace-entitlements";
+import { checkRuntimeQuota, parseQuantity } from "../repositories/runtime-quotas";
+import { hasActiveWorkspaceTasks } from "../repositories/workspace-tasks";
+import { runtimeQuotaError, workspaceRuntimeSpec, WORKSPACE_RUNTIME_RESOURCES } from "../services/workspace-runtime";
 import { requirePermission } from "../services/authz";
 import { canonicalRole } from "../lib/permissions";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
@@ -191,6 +197,30 @@ async function requireWorkspaceAccess(
   return row;
 }
 
+function ownerWorkspaceQuotaError(): ApiError {
+  return new ApiError({
+    code: "quota_exceeded",
+    reason: "ws_quota_exceeded",
+    status: 403,
+    message: "workspace limit reached",
+    details: { reason: "owner_workspace_limit", limit: 1 },
+  });
+}
+
+
+async function enforceWorkspaceStartQuota(ctx: AppContext, workspace: WorkspaceRow): Promise<void> {
+  const problem = await checkRuntimeQuota(ctx.dbPort, {
+    orgId: workspace.org_id,
+    teamId: workspace.team_id,
+    request: {
+      ...WORKSPACE_RUNTIME_RESOURCES,
+      storageGb: 0,
+      includeStorage: false,
+    },
+  });
+  if (problem) throw runtimeQuotaError(problem);
+}
+
 async function createWorkspace(
   ctx: AppContext,
   request: FastifyRequest,
@@ -203,18 +233,27 @@ async function createWorkspace(
     userId: principal.userId,
     requestedTeamId: input.team_id,
   });
-  // Entitlement and quota are independent gates. Check entitlement first so an employee who
-  // has no grant receives the actionable apply path even when the tenant workspace cap is full.
+  // M4a entitlement is always evaluated before M4b runtime quota.
   await requireActiveWorkspaceEntitlement(ctx, request, principal, attribution.teamId);
-  if (await workspaceMaxReached(ctx.dbPort, principal)) {
-    // Concurrent ensure/creation: the winner's row appears between the caller's pre-check and
-    // this insert. `ensure` returns it (idempotent); an explicit create still reports quota.
+  if (await workspaceMaxReachedForOwner(ctx, principal)) {
     if (options.idempotent) {
       const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
       if (existing) return existing;
     }
-    throw conflict("workspace limit reached", "ws_quota_exceeded");
+    throw ownerWorkspaceQuotaError();
   }
+  const storageSize = input.storage_size ?? "20Gi";
+  const runtimeProblem = await checkRuntimeQuota(ctx.dbPort, {
+    orgId: principal.orgId,
+    teamId: attribution.teamId,
+    request: {
+      ...WORKSPACE_RUNTIME_RESOURCES,
+      storageGb: parseQuantity(storageSize).gib,
+      includeStorage: true,
+    },
+  });
+  if (runtimeProblem) throw runtimeQuotaError(runtimeProblem);
+
   const now = Date.now();
   const id = randomId();
   const host = ctx.env.LOCAL_WORKSPACE_HOST || `w-${id.slice(0, 8)}.${ctx.env.WORKSPACE_HOST_SUFFIX}`;
@@ -227,23 +266,87 @@ async function createWorkspace(
       displayName: input.display_name,
       host,
       modelDefault: input.model_default,
-      storageSize: input.storage_size,
+      storageSize,
       now,
     });
   } catch (error) {
-    // Concurrent ensure/create: return the existing row if a unique conflict wins.
     const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (existing) return existing;
     throw error;
   }
-  // Mock LiteLLM key: same DB port as the workspace row so PostgreSQL stays authoritative.
   await createMockVirtualKey(ctx.dbPort, id, principal.orgId, principal);
-  ctx.provisioner.ensure(id);
   const row = await findWorkspace(ctx.dbPort, id);
   if (!row) throw notFound("workspace not found");
-  return row;
+  try {
+    await ctx.provisioner.ensure(workspaceRuntimeSpec(row, "running"));
+  } catch (error) {
+    await transition(ctx.dbPort, id, ["provisioning"], "error", {
+      actorType: "system",
+      reason: "provisioner_unavailable",
+      message: error instanceof Error ? error.message : "workspace provisioner call failed",
+      type: "error",
+    }).catch(() => undefined);
+    throw new ApiError({
+      code: "orchestrator_unavailable",
+      status: 503,
+      message: "workspace provisioner unavailable; retry is safe",
+    });
+  }
+  return (await findWorkspace(ctx.dbPort, id)) ?? row;
 }
 
+async function workspaceMaxReachedForOwner(ctx: AppContext, principal: Principal): Promise<boolean> {
+  const row = await ctx.dbPort.get<{ count: number | string }>(
+    "SELECT COUNT(*) AS count FROM workspaces WHERE org_id = ? AND owner_user_id = ? AND deleted_at IS NULL",
+    [principal.orgId, principal.userId],
+  );
+  return Number(row?.count ?? 0) >= 1;
+}
+async function beginWorkspaceStart(
+  ctx: AppContext,
+  request: FastifyRequest,
+  principal: Principal,
+  workspace: WorkspaceRow,
+): Promise<WorkspaceRow> {
+  await requireActiveWorkspaceEntitlement(ctx, request, principal, workspace.team_id);
+  await enforceWorkspaceStartQuota(ctx, workspace);
+  const wasError = workspace.state === "error";
+  const starting = await startWorkspace(ctx.dbPort, workspace, principal.userId);
+  try {
+    await ctx.provisioner.start(workspaceRuntimeSpec(starting, "running"));
+  } catch (error) {
+    await transition(ctx.dbPort, starting.id, ["starting"], "error", {
+      actorType: "system",
+      reason: "provisioner_unavailable",
+      message: error instanceof Error ? error.message : "workspace provisioner call failed",
+      type: "error",
+    }).catch(() => undefined);
+    auditFromRequest(ctx, {
+      request,
+      principal,
+      action: wasError ? "workspace.retried" : "workspace.started",
+      resourceType: "workspace",
+      resourceId: workspace.id,
+      outcome: "error",
+      detail: { reason: "provisioner_unavailable", pvc_retained: true },
+    });
+    throw new ApiError({
+      code: "orchestrator_unavailable",
+      status: 503,
+      message: "workspace provisioner unavailable; retry is safe",
+    });
+  }
+  auditFromRequest(ctx, {
+    request,
+    principal,
+    action: wasError ? "workspace.retried" : "workspace.started",
+    resourceType: "workspace",
+    resourceId: workspace.id,
+    outcome: "success",
+    detail: { from_state: workspace.state, pvc_retained: true },
+  });
+  return (await findWorkspace(ctx.dbPort, workspace.id)) ?? starting;
+}
 export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/workspaces", async (request) => {
     const principal = await requireSession(ctx, request);
@@ -288,7 +391,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     await requirePermission(ctx, request, principal, "workspace.create", { type: "workspace" });
     const existing = await ensureOwnedWorkspace(ctx.dbPort, principal);
     if (!existing) {
-      const row = await createWorkspace(ctx, request, principal, { display_name: "我的工作区" }, { idempotent: true });
+      const row = await createWorkspace(ctx, request, principal, { display_name: "\u6211\u7684\u5de5\u4f5c\u533a" }, { idempotent: true });
       auditFromRequest(ctx, {
         request,
         principal,
@@ -300,10 +403,8 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       });
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
-    if (existing.state === "stopped") {
-      await requireActiveWorkspaceEntitlement(ctx, request, principal, existing.team_id);
-      ctx.provisioner.start(existing.id);
-      const row = await findWorkspace(ctx.dbPort, existing.id) ?? existing;
+    if (existing.state === "stopped" || existing.state === "error") {
+      const row = await beginWorkspaceStart(ctx, request, principal, existing);
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
     if (existing.state === "provisioning" || existing.state === "starting") {
@@ -312,9 +413,11 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     if (existing.state === "deleting" || existing.state === "deleted") {
       throw conflict("workspace is being deleted", "workspace_not_ready");
     }
+    if (existing.state === "ready" || existing.state === "idle") {
+      await markWorkspaceActivity(ctx.dbPort, existing.id);
+    }
     return reply.code(200).send(serializeWorkspace(ctx.env, existing));
   });
-
   app.get("/api/v1/workspaces/:workspaceId", async (request) => {
     const principal = await requireSession(ctx, request);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
@@ -340,32 +443,53 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
-    // Every start attempt is gated, including an idempotent start of an already-running
-    // workspace: revocation must immediately close this launch/ensure path while GET and stop stay open.
-    await requireActiveWorkspaceEntitlement(ctx, request, principal, workspace.team_id);
     if (workspace.state === "stopped" || workspace.state === "error") {
-      ctx.provisioner.start(workspace.id);
-    } else if (workspace.state !== "starting" && workspace.state !== "ready" && workspace.state !== "idle") {
-      throw conflict(`cannot start from ${workspace.state}`, "workspace_not_ready");
+      const row = await beginWorkspaceStart(ctx, request, principal, workspace);
+      return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
-    const row = await findWorkspace(ctx.dbPort, workspace.id) ?? workspace;
-    return reply.code(202).send(serializeWorkspace(ctx.env, row));
+    await requireActiveWorkspaceEntitlement(ctx, request, principal, workspace.team_id);
+    if (workspace.state === "starting" || workspace.state === "ready" || workspace.state === "idle") {
+      if (workspace.state === "ready" || workspace.state === "idle") {
+        await markWorkspaceActivity(ctx.dbPort, workspace.id);
+      }
+      return reply.code(202).send(serializeWorkspace(ctx.env, workspace));
+    }
+    throw conflict(`cannot start from ${workspace.state}`, "workspace_not_ready");
   });
-
   app.post("/api/v1/workspaces/:workspaceId/stop", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const params = parseInput(z.object({ workspaceId: z.string().uuid() }), request.params, "params");
     const workspace = await requireWorkspaceAccess(ctx, request, principal, params.workspaceId, "lifecycle");
+    let row = workspace;
     if (workspace.state === "ready" || workspace.state === "idle") {
-      ctx.provisioner.stop(workspace.id);
+      const stopping = await stopWorkspace(ctx.dbPort, workspace, principal.userId);
+      try {
+        await ctx.provisioner.stop(workspaceRuntimeSpec(stopping, "stopped"));
+      } catch (error) {
+        await transition(ctx.dbPort, stopping.id, ["stopping"], "error", {
+          actorType: "system",
+          reason: "provisioner_unavailable",
+          message: error instanceof Error ? error.message : "workspace provisioner call failed",
+          type: "error",
+        }).catch(() => undefined);
+        throw new ApiError({ code: "orchestrator_unavailable", status: 503, message: "workspace provisioner unavailable; retry is safe" });
+      }
+      row = (await findWorkspace(ctx.dbPort, workspace.id)) ?? stopping;
+      auditFromRequest(ctx, {
+        request,
+        principal,
+        action: "workspace.stopped",
+        resourceType: "workspace",
+        resourceId: workspace.id,
+        outcome: "success",
+        detail: { from_state: workspace.state, pvc_retained: true },
+      });
     } else if (workspace.state !== "stopping" && workspace.state !== "stopped") {
       throw conflict(`cannot stop from ${workspace.state}`, "workspace_not_ready");
     }
-    const row = await findWorkspace(ctx.dbPort, workspace.id) ?? workspace;
     return reply.code(202).send(serializeWorkspace(ctx.env, row));
   });
-
   app.post("/api/v1/workspaces/:workspaceId/destroy", async (request, reply) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
@@ -382,10 +506,31 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     if (workspace.state === "deleting" || workspace.state === "deleted") {
       throw conflict("workspace already deleting", "workspace_destroy_cooldown");
     }
+    const activeTasks = await hasActiveWorkspaceTasks(ctx.dbPort, workspace.org_id, workspace.id);
+    if (activeTasks > 0) {
+      throw conflict("workspace has queued or running tasks", "workspace_has_active_tasks");
+    }
     const now = Date.now();
     const scheduledAt = workspace.destroy_scheduled_at ?? now + cooldownMs(ctx);
-    await requestWorkspaceDestroy(ctx.dbPort, workspace, principal.userId, scheduledAt, now);
-    ctx.provisioner.destroy(workspace.id, scheduledAt);
+    const snapshotId = await requestWorkspaceDestroy(ctx.dbPort, workspace, principal.userId, scheduledAt, body.keep_snapshot, now);
+    const current = await findWorkspace(ctx.dbPort, workspace.id) ?? workspace;
+    try {
+      await ctx.provisioner.destroy(
+        workspaceRuntimeSpec(current, "deleting", { snapshotId, snapshotConfirmed: false }),
+        scheduledAt,
+      );
+    } catch (error) {
+      auditFromRequest(ctx, {
+        request,
+        principal,
+        action: "workspace.destroy.request",
+        resourceType: "workspace",
+        resourceId: workspace.id,
+        outcome: "error",
+        detail: { reason: "provisioner_unavailable", scheduled_at: new Date(scheduledAt).toISOString() },
+      });
+      throw new ApiError({ code: "orchestrator_unavailable", status: 503, message: "workspace provisioner unavailable; retry is safe" });
+    }
     auditFromRequest(ctx, {
       request,
       principal,
@@ -393,12 +538,16 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       resourceType: "workspace",
       resourceId: workspace.id,
       outcome: "success",
-      detail: { scheduled_at: new Date(scheduledAt).toISOString(), keep_snapshot: body.keep_snapshot },
+      detail: {
+        scheduled_at: new Date(scheduledAt).toISOString(),
+        snapshot_id: snapshotId,
+        keep_snapshot: body.keep_snapshot,
+        pvc_retained_until_snapshot: true,
+      },
     });
-    const row = await findWorkspace(ctx.dbPort, workspace.id) ?? workspace;
+    const row = await findWorkspace(ctx.dbPort, workspace.id) ?? current;
     return reply.code(202).send(serializeWorkspace(ctx.env, row));
   });
-
   app.post("/api/v1/workspaces/:workspaceId/destroy/cancel", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
@@ -407,7 +556,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     if (workspace.destroy_scheduled_at === null || workspace.state === "deleting" || workspace.state === "deleted") {
       throw conflict("no active destroy request", "workspace_destroy_cooldown");
     }
-    ctx.provisioner.cancelDestroy(workspace.id);
+    await ctx.provisioner.cancelDestroy(workspaceRuntimeSpec(workspace, "running"));
     await cancelWorkspaceDestroy(ctx.dbPort, workspace, principal.userId);
     auditFromRequest(ctx, {
       request,
@@ -421,7 +570,6 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const row = await findWorkspace(ctx.dbPort, workspace.id) ?? workspace;
     return serializeWorkspace(ctx.env, row);
   });
-
   app.post("/api/v1/workspaces/:workspaceId/access-ticket", async (request) => {
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
@@ -430,6 +578,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
     if (workspace.state !== "ready" && workspace.state !== "idle") {
       throw conflict("workspace is not ready", "workspace_not_ready");
     }
+    await markWorkspaceActivity(ctx.dbPort, workspace.id);
     const ticket = issueWorkspaceTicket(ctx.env, principal, workspace.id);
     const baseUrl = `${ctx.env.WORKSPACE_URL_SCHEME}://${workspace.host}/`;
     auditFromRequest(ctx, {
@@ -467,21 +616,42 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 }
 
-/** 供 app.ts 的 MockProvisioner hooks 使用（从列表状态迁移到目标态）。 */
+/** 渚?app.ts 鐨?MockProvisioner hooks 浣跨敤锛堜粠鍒楄〃鐘舵€佽縼绉诲埌鐩爣鎬侊級銆?*/
 export async function mockHookTransition(
   ctx: AppContext,
   workspaceId: string,
   from: Parameters<typeof transition>[2],
   to: Parameters<typeof transition>[3],
-  opts?: { reason?: string; type?: string },
+  opts?: { reason?: string; message?: string; type?: string },
 ): Promise<void> {
   try {
-    await transition(ctx.dbPort, workspaceId, from, to, { actorType: "system", reason: opts?.reason, type: opts?.type });
+    await transition(ctx.dbPort, workspaceId, from, to, {
+      actorType: "system",
+      reason: opts?.reason,
+      message: opts?.message,
+      type: opts?.type,
+    });
+    if (to === "deleted") {
+      const row = await ctx.dbPort.get<{ org_id: string }>("SELECT org_id FROM workspaces WHERE id = ?", [workspaceId]);
+      if (row) {
+        const audit = {
+          orgId: row.org_id,
+          actorType: "system" as const,
+          actorId: null,
+          action: "workspace.destroyed",
+          resourceType: "workspace",
+          resourceId: workspaceId,
+          outcome: "success" as const,
+          detail: { snapshot_confirmed: true, pvc_deleted: true },
+        };
+        if (!ctx.postgres) writeAudit(ctx.sqlite, audit);
+        else void writeAuditAsync(ctx, audit).catch((error) => console.error("[audit] destroy write failed", error));
+      }
+    }
   } catch {
-    // 并发/重试导致的非法迁移：Mock 忽略，真实 Operator 会 reconcile
+    // Concurrent transition or shutdown is authoritative; the real operator reconciles.
   }
 }
-
 export function workspaceSnapshot(ctx: AppContext, workspace: WorkspaceRow) {
   return serializeWorkspace(ctx.env, workspace);
 }

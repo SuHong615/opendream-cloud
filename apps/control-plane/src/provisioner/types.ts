@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
 import type { WorkspaceState } from "../lib/constants";
@@ -8,16 +8,35 @@ export interface ProvisionerHooks {
     workspaceId: string,
     from: WorkspaceState[],
     to: WorkspaceState,
-    opts?: { reason?: string; type?: string },
-  ) => void;
+    opts?: { reason?: string; message?: string; type?: string },
+  ) => void | Promise<void>;
+  confirmSnapshot: (workspaceId: string, snapshotId: string) => void | Promise<void>;
 }
 
-/** Provisioner 抽象：Mock（本机）与 K8s（@kubernetes/client-node）可互换。 */
+/** Control-plane view of the data-plane contract consumed by the workspace operator. */
+export interface WorkspaceRuntimeSpec {
+  id: string;
+  orgId: string;
+  ownerUserId: string;
+  teamId: string | null;
+  displayName: string;
+  host: string;
+  image: string;
+  imageDigest: string;
+  cpu: string;
+  memory: string;
+  pvcName: string;
+  pvcSize: string;
+  desiredState: "running" | "stopped" | "deleting";
+  snapshotId?: string | null;
+  snapshotConfirmed?: boolean;
+}
+
 export interface Provisioner {
   readonly kind: "mock" | "k8s";
-  ensure(workspaceId: string): void;
-  start(workspaceId: string): void;
-  stop(workspaceId: string): void;
-  destroy(workspaceId: string, scheduledAtMs: number): void;
-  cancelDestroy(workspaceId: string): void;
+  ensure(workspace: WorkspaceRuntimeSpec): Promise<void>;
+  start(workspace: WorkspaceRuntimeSpec): Promise<void>;
+  stop(workspace: WorkspaceRuntimeSpec): Promise<void>;
+  destroy(workspace: WorkspaceRuntimeSpec, scheduledAtMs: number): Promise<void>;
+  cancelDestroy(workspace: WorkspaceRuntimeSpec): Promise<void>;
 }

@@ -35,6 +35,7 @@ export interface WorkspaceRow {
   destroy_scheduled_at: number | null;
   deleted_at: number | null;
   snapshot_id: string | null;
+  snapshot_confirmed: boolean | number;
   version: number;
   created_at: number;
   updated_at: number;
@@ -99,15 +100,18 @@ export async function requestWorkspaceDestroy(
   workspace: WorkspaceRow,
   actorId: string,
   scheduledAt: number,
+  keepSnapshot = true,
   now = Date.now(),
-): Promise<void> {
+): Promise<string> {
+  const snapshotId = workspace.snapshot_id ?? `snap-${workspace.id}`;
   await db.transaction(async (tx) => {
     const result = await tx.run(
       `UPDATE workspaces
           SET destroy_requested_at = COALESCE(destroy_requested_at, ?),
-              destroy_scheduled_at = ?, updated_at = ?, version = version + 1
+              destroy_scheduled_at = ?, snapshot_id = ?, snapshot_confirmed = FALSE,
+              updated_at = ?, version = version + 1
         WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
-      [now, scheduledAt, now, workspace.id, workspace.org_id],
+      [now, scheduledAt, keepSnapshot ? snapshotId : null, now, workspace.id, workspace.org_id],
     );
     if (result.changes !== 1) throw notFound("workspace not found", "workspace_not_found");
     await tx.run(
@@ -121,13 +125,13 @@ export async function requestWorkspaceDestroy(
         workspace.state,
         workspace.state,
         actorId,
-        JSON.stringify({ scheduled_at: scheduledAt }),
+        JSON.stringify({ scheduled_at: scheduledAt, snapshot_id: keepSnapshot ? snapshotId : null, keep_snapshot: keepSnapshot }),
         now,
       ],
     );
   });
+  return snapshotId;
 }
-
 export async function cancelWorkspaceDestroy(
   db: DatabasePort,
   workspace: WorkspaceRow,
@@ -138,6 +142,7 @@ export async function cancelWorkspaceDestroy(
     const result = await tx.run(
       `UPDATE workspaces
           SET destroy_requested_at = NULL, destroy_scheduled_at = NULL,
+              snapshot_id = NULL, snapshot_confirmed = FALSE,
               updated_at = ?, version = version + 1
         WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
       [now, workspace.id, workspace.org_id],
@@ -152,13 +157,95 @@ export async function cancelWorkspaceDestroy(
   });
 }
 
+/** Record that the operator snapshot completed before the PVC may be deleted. */
+export async function confirmWorkspaceSnapshot(
+  db: DatabasePort,
+  workspaceId: string,
+  snapshotId: string,
+  now = Date.now(),
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const result = await tx.run(
+      `UPDATE workspaces
+          SET snapshot_confirmed = TRUE, updated_at = ?, version = version + 1
+        WHERE id = ? AND snapshot_id = ? AND deleted_at IS NULL`,
+      [now, workspaceId, snapshotId],
+    );
+    if (result.changes !== 1) throw conflict("workspace snapshot request changed", "workspace_not_ready");
+    const row = await tx.get<{ org_id: string }>("SELECT org_id FROM workspaces WHERE id = ?", [workspaceId]);
+    if (!row) throw notFound("workspace not found", "workspace_not_found");
+    await tx.run(
+      `INSERT INTO workspace_events
+        (id, org_id, workspace_id, type, from_state, to_state, actor_type, metadata, created_at)
+       VALUES (?, ?, ?, 'snapshot_confirmed', 'deleting', 'deleting', 'system', ?, ?)`,
+      [randomId(), row.org_id, workspaceId, JSON.stringify({ snapshot_id: snapshotId }), now],
+    );
+  });
+}
+
+/** Move a stopped/error workspace to starting. The caller performs entitlement and quota gates first. */
+export async function startWorkspace(
+  db: DatabasePort,
+  workspace: WorkspaceRow,
+  actorId: string,
+): Promise<WorkspaceRow> {
+  return transition(db, workspace.id, ["stopped", "error"], "starting", {
+    actorType: "user",
+    actorId,
+    type: workspace.state === "error" ? "retried" : "started",
+  });
+}
+
+/** Move a ready/idle workspace to stopping while retaining its PVC. */
+export async function stopWorkspace(
+  db: DatabasePort,
+  workspace: WorkspaceRow,
+  actorId: string,
+): Promise<WorkspaceRow> {
+  return transition(db, workspace.id, ["ready", "idle"], "stopping", {
+    actorType: "user",
+    actorId,
+    type: "stop_requested",
+  });
+}
+
+/** Refresh inactivity markers without changing the lifecycle state. */
+export async function markWorkspaceActivity(db: DatabasePort, workspaceId: string, now = Date.now()): Promise<void> {
+  await db.run(
+    `UPDATE workspaces
+        SET last_activity_at = ?, idle_since = ?, updated_at = ?, version = version + 1
+      WHERE id = ? AND state IN ('ready','idle') AND deleted_at IS NULL`,
+    [now, now, now, workspaceId],
+  );
+}
+
+export async function workspaceHasAlwaysOnEntitlement(db: DatabasePort, workspace: WorkspaceRow): Promise<boolean> {
+  const row = await db.get<{ always_on: boolean | number }>(
+    `SELECT always_on FROM workspace_entitlements
+      WHERE org_id = ? AND user_id = ? AND team_id = ? AND state = 'active'
+      ORDER BY created_at DESC LIMIT 1`,
+    [workspace.org_id, workspace.owner_user_id, workspace.team_id],
+  );
+  return row?.always_on === true || Number(row?.always_on ?? 0) === 1;
+}
+
+/** Ready/idle rows whose last activity predates the cutoff. Always-on filtering happens in the sweeper. */
+export async function listIdleWorkspaceCandidates(db: DatabasePort, cutoff: number): Promise<WorkspaceRow[]> {
+  return db.all<WorkspaceRow>(
+    `SELECT * FROM workspaces
+      WHERE deleted_at IS NULL AND state IN ('ready','idle')
+        AND COALESCE(idle_since, last_activity_at, updated_at) <= ?
+      ORDER BY COALESCE(idle_since, last_activity_at, updated_at) ASC`,
+    [cutoff],
+  );
+}
 export async function requireOwnedWorkspace(db: DatabasePort, principal: Principal, id: string): Promise<WorkspaceRow> {
   const workspace = await findWorkspace(db, id);
   if (!workspace || workspace.org_id !== principal.orgId) {
     throw notFound("Workspace not found", "workspace_not_found");
   }
   if (workspace.owner_user_id !== principal.userId) {
-    // 同一租户但不是 owner：不暴露存在性，统一 404
+    // 鍚屼竴绉熸埛浣嗕笉鏄?owner锛氫笉鏆撮湶瀛樺湪鎬э紝缁熶竴 404
     throw notFound("Workspace not found", "workspace_not_found");
   }
   return workspace;
@@ -186,8 +273,26 @@ export async function transition(
         ? await tx.run("UPDATE workspaces SET state = ?, state_reason = ?, deleted_at = ?, updated_at = ?, version = version + 1 WHERE id = ? AND state = ?", [to, meta.reason ?? null, now, now, id, current.state])
         : await tx.run("UPDATE workspaces SET state = ?, state_reason = ?, updated_at = ?, version = version + 1 WHERE id = ? AND state = ?", [to, meta.reason ?? null, now, id, current.state]);
     if (result.changes !== 1) throw conflict("Concurrent state transition", "workspace_not_ready");
+    if (to === "ready") {
+      await tx.run(
+        "UPDATE workspaces SET idle_since = ?, last_activity_at = COALESCE(last_activity_at, ?) WHERE id = ?",
+        [now, now, id],
+      );
+    } else {
+      await tx.run("UPDATE workspaces SET idle_since = NULL WHERE id = ?", [id]);
+    }
     const eventType =
-      meta.type ?? (to === "ready" ? (current.state === "stopped" ? "started" : "provisioned") : to === "stopped" ? "stopped" : to === "deleted" ? "destroyed" : "state_changed");
+      meta.type ?? (
+        to === "ready"
+          ? (current.state === "stopped" ? "started" : "provisioned")
+          : to === "starting"
+            ? (current.state === "error" ? "retried" : "started")
+            : to === "stopped"
+              ? "stopped"
+              : to === "deleted"
+                ? "destroyed"
+                : "state_changed"
+      );
     await tx.run(
       `INSERT INTO workspace_events (id, org_id, workspace_id, type, from_state, to_state, reason, message, actor_type, actor_id, metadata, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)`,
@@ -338,7 +443,7 @@ export function serializeWorkspace(env: Env, workspace: WorkspaceRow) {
   };
 }
 
-/** G2-WC-03：控制台阶段（进度条用），由 9 态映射。 */
+/** G2-WC-03锛氭帶鍒跺彴闃舵锛堣繘搴︽潯鐢級锛岀敱 9 鎬佹槧灏勩€?*/
 function stageOf(
   state: WorkspaceState,
 ): "provisioning" | "starting" | "ready" | "stopped" | "deleting" | "deleted" | "error" {

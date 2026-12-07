@@ -123,9 +123,45 @@ function checkLimit(
   return null;
 }
 
+interface RuntimeUsage {
+  vcpu: number;
+  memoryMb: number;
+  pvcCount: number;
+  storageGb: number;
+}
+
+async function runtimeUsage(db: DatabasePort, orgId: string, teamId: string | null): Promise<RuntimeUsage> {
+  const teamFilter = teamId ? " AND team_id = ?" : "";
+  const params: string[] = teamId ? [orgId, teamId] : [orgId];
+  const usage = await db.get<{
+    active_count: number | string | null;
+    live_count: number | string | null;
+    storage_bytes: number | string | null;
+  }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN state IN ('provisioning','starting','ready','idle','stopping') THEN 1 ELSE 0 END), 0) AS active_count,
+       COUNT(*) AS live_count,
+       COALESCE(SUM(CASE
+         WHEN pvc_size LIKE '%Ti' THEN CAST(REPLACE(pvc_size, 'Ti', '') AS REAL) * 1099511627776
+         WHEN pvc_size LIKE '%Gi' THEN CAST(REPLACE(pvc_size, 'Gi', '') AS REAL) * 1073741824
+         WHEN pvc_size LIKE '%Mi' THEN CAST(REPLACE(pvc_size, 'Mi', '') AS REAL) * 1048576
+         ELSE 0 END), 0) AS storage_bytes
+     FROM workspaces
+     WHERE org_id = ? AND deleted_at IS NULL${teamFilter}`,
+    params,
+  );
+  return {
+    vcpu: Number(usage?.active_count ?? 0) * 4,
+    memoryMb: Number(usage?.active_count ?? 0) * 8 * 1024,
+    pvcCount: Number(usage?.live_count ?? 0),
+    storageGb: Number(usage?.storage_bytes ?? 0) / 1024 ** 3,
+  };
+}
+
 /**
  * Enforce both org and team runtime limits. The stricter limit wins because both checks run.
  * Storage/PVC limits apply only to creation; starting a stopped workspace does not allocate a PVC.
+ * Team limits use only workspaces attributed to that team; org limits aggregate every tenant workspace.
  */
 export async function checkRuntimeQuota(
   db: DatabasePort,
@@ -135,43 +171,19 @@ export async function checkRuntimeQuota(
     request: RuntimeQuotaRequest;
   },
 ): Promise<RuntimeQuotaProblem | null> {
-  const active = await db.get<{ count: number | string | null }>(
-    `SELECT COUNT(*) AS count FROM workspaces
-      WHERE org_id = ? AND deleted_at IS NULL
-        AND state IN ('provisioning','starting','ready','idle','stopping')`,
-    [input.orgId],
-  );
-  const live = await db.get<{ count: number | string | null }>(
-    "SELECT COUNT(*) AS count FROM workspaces WHERE org_id = ? AND deleted_at IS NULL",
-    [input.orgId],
-  );
-  const storage = await db.get<{ bytes: number | string | null }>(
-    `SELECT COALESCE(SUM(CASE
-       WHEN pvc_size LIKE '%Ti' THEN CAST(REPLACE(pvc_size, 'Ti', '') AS REAL) * 1099511627776
-       WHEN pvc_size LIKE '%Gi' THEN CAST(REPLACE(pvc_size, 'Gi', '') AS REAL) * 1073741824
-       WHEN pvc_size LIKE '%Mi' THEN CAST(REPLACE(pvc_size, 'Mi', '') AS REAL) * 1048576
-       ELSE 0 END), 0) AS bytes
-     FROM workspaces WHERE org_id = ? AND deleted_at IS NULL`,
-    [input.orgId],
-  );
-  const usage = {
-    vcpu: Number(active?.count ?? 0) * 4,
-    memoryMb: Number(active?.count ?? 0) * 8 * 1024,
-    pvcCount: Number(live?.count ?? 0),
-    storageGb: Number(storage?.bytes ?? 0) / 1024 ** 3,
-  };
-
+  const orgUsage = await runtimeUsage(db, input.orgId, null);
   const orgQuota = await db.get<RuntimeQuotaRow>(
     "SELECT vcpu, memory_mb, pvc_count, storage_gb FROM org_quotas WHERE org_id = ?",
     [input.orgId],
   );
-  const orgProblem = checkLimit("org", orgQuota, usage, input.request);
+  const orgProblem = checkLimit("org", orgQuota, orgUsage, input.request);
   if (orgProblem) return orgProblem;
 
   if (!input.teamId) return null;
+  const teamUsage = await runtimeUsage(db, input.orgId, input.teamId);
   const teamQuota = await db.get<RuntimeQuotaRow>(
     "SELECT vcpu, memory_mb, pvc_count, storage_gb FROM team_quotas WHERE org_id = ? AND team_id = ?",
     [input.orgId, input.teamId],
   );
-  return checkLimit("team", teamQuota, usage, input.request);
+  return checkLimit("team", teamQuota, teamUsage, input.request);
 }
