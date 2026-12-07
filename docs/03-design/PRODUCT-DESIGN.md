@@ -2,7 +2,7 @@
 
 - 版本：v3.1
 - 日期：2026-12-07
-- 状态：架构已确认并冻结；5 项 P1 业务决策待 owner 确认
+- 状态：架构已确认并冻结；P1 业务决策已于 2026-12-07 由 owner 确认
 - 替代：本稿取代旧“4+1+1 平面”产品设计
 - 关联：[根 README](../../README.md) · [产品指引](../PRODUCT-GUIDE.md) · [信息架构](IA.md) · [UX 设计](UX-DESIGN.md)
 
@@ -237,7 +237,15 @@ App Center、Employee、Legion、MCP、FileSpace 只读、Deployment/Runtime 列
 
 ### P1
 
-企业知识运营数字军团纵向闭环，包括 App/Release/Deployment、MCP、FileSpace、跨端审批和 dedicated runtime。具体 P1 范围受 5 项 owner 决策约束。
+企业知识运营数字军团纵向闭环，包括 App/Release/Deployment、MCP、FileSpace、跨端审批和 dedicated runtime。
+
+2026-12-07 owner 已确认 P1 业务范围：
+
+- **首个真实 MCP 系统**：文档库；先接检索、读取类只读工具，写入类工具走逐次授权与审批后再开放；
+- **应用构建深度**：只做 Agent App 与 Workflow App，低代码/全代码构建放 P3；
+- **Desktop/Mobile 边界**：只做查看、审批、通知和轻应用，完整离线写入放 P2；
+- **试点与数据驻留**：主 region 固定上海，对象存储、备份与运行面同境；
+- **权益打包**：采用分层套餐，基础层含 Workspace，高阶层叠加 Dedicated Pod 配额与运行保障。
 
 ### P2/P3
 
@@ -255,15 +263,17 @@ P2：完整离线写入与更多设备/场景；P3：低代码/全代码构建�
 
 不把页面数、Agent 数、模型接入数或 Demo 数当作成功指标。
 
-## 10. 待决策
+## 10. P1 已确认业务决策
 
-1. 首个真实 MCP 系统；
-2. P1 应用构建深度；
-3. Desktop/Mobile P1 边界；
-4. 试点 region 与数据驻留；
-5. Workspace 与 Dedicated Pod 权益打包。
+| 决策 | 2026-12-07 owner 确认结果 | 阶段约束 |
+|---|---|---|
+| 首个真实 MCP 系统 | 文档库；先接检索、读取类只读工具 | 写入类工具后续逐次授权与审批；进入 M4c 验收 |
+| P1 应用构建深度 | Agent App + Workflow App | 低代码/全代码构建放 P3 |
+| Desktop/Mobile P1 边界 | 查看、审批、通知、轻应用 | 完整离线写入放 P2 |
+| 试点 region 与数据驻留 | 上海 | 对象存储、备份与运行面同境 |
+| Workspace 与 Dedicated Pod 权益 | 分层套餐 | 基础层含 Workspace；高阶层叠加 Dedicated Pod 配额与运行保障 |
 
-架构冻结不依赖这 5 项；P1 编码必须在 owner 决策和 M4b/M4c/M4d 契约冻结后启动。
+上述决定不改变已冻结的对象契约。P1 编码仍须在 M4b/M4c/M4d 契约冻结后启动。
 
 ## 11. 相关文档
 

@@ -2,7 +2,7 @@
 
 - 版本：v3.1
 - 日期：2026-12-07
-- 状态：架构已确认并冻结；5 项 P1 业务决策待 owner 确认，不改变对象契约和本 IA
+- 状态：架构已确认并冻结；5 项 P1 业务决策已于 2026-12-07 由 owner 确认，不改变对象契约和本 IA
 - 上位文档：[产品设计 v3.1](PRODUCT-DESIGN.md) · [产品指引](../PRODUCT-GUIDE.md) · [根 README](../../README.md)
 - 适用范围：Cloud Web / Desktop / Mobile 的产品导航、页面职责、权限可见性和对象入口
 - 替代关系：本稿取代 IA v1.3；旧 `4+1+1` 技术平面、旧四角色和“工作区即首页”不再作为产品导航依据
@@ -313,7 +313,17 @@ App Center、Digital Employee、Digital Legion、MCP Connection/Tool、FileSpace
 
 ### P1
 
-首个纵向闭环为企业知识运营数字军团：真实应用/员工/Workflow/军团、MCP、FileSpace、shared 与 dedicated Deployment、Task/Run/Artifact、审批、审计和成本。具体构建深度、首个 MCP 系统、试点 region 与权益打包仍待 owner 决策。
+首个纵向闭环为企业知识运营数字军团：真实应用/员工/Workflow/军团、MCP、FileSpace、shared 与 dedicated Deployment、Task/Run/Artifact、审批、审计和成本。
+
+2026-12-07 owner 已确认 P1 业务范围：
+
+- **首个真实 MCP 系统**：文档库；先接检索、读取类只读工具，写入类工具走逐次授权与审批后再开放；
+- **应用构建深度**：只做 Agent App 与 Workflow App，低代码/全代码构建放 P3；
+- **Desktop/Mobile 边界**：只做查看、审批、通知和轻应用，完整离线写入放 P2；
+- **试点与数据驻留**：主 region 固定上海，对象存储、备份与运行面同境；
+- **权益打包**：采用分层套餐，基础层含 Workspace，高阶层叠加 Dedicated Pod 配额与运行保障。
+
+P1 编码仍须在 M4b/M4c/M4d 对象契约冻结后启动；v3 UI 不得先行铺设。
 
 ### P2/P3
 
