@@ -15,6 +15,7 @@
  *     bunx playwright test -c tests/e2e p0-m25-console.spec.ts
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { staticPermissionsForRole } from "@opendream-cloud/shared/permissions";
 
 const READY = process.env.E2E_READY === "1";
 const SKIP = "需 production console（E2E_READY=1）";
@@ -31,22 +32,9 @@ function me(activeRole = "org_admin", activeOrgId = "org-a") {
     org("org-b", "验收组织 B", "viewer", "验收套餐 B"),
   ];
   const active = orgs.find((item) => item.id === activeOrgId)!;
-  const permissions = activeRole === "org_admin"
-    ? [
-        "org.read",
-        "member.invite",
-        "role.assign",
-        "team.read",
-        "team.manage",
-        "org.security.read",
-        "idp.manage",
-        "scim.manage",
-        "domain.manage",
-        "audit.read.org",
-        "model.catalog.read",
-        "usage.read.org",
-      ]
-    : ["org.read", "team.read", "workspace.read.any", "member.invite"];
+  // Keep the browser fixture on the same permission catalogue as the server;
+  // hand-maintained role lists drift and produce false navigation failures.
+  const permissions = staticPermissionsForRole(activeRole);
   return {
     user: {
       id: "user-acceptance",
