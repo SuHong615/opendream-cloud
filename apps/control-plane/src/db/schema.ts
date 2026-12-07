@@ -94,6 +94,7 @@ export const workspaces = sqliteTable(
     destroyScheduledAt: integer("destroy_scheduled_at"),
     deletedAt: integer("deleted_at"),
     snapshotId: text("snapshot_id"),
+    snapshotConfirmed: integer("snapshot_confirmed").notNull().default(0),
     version: integer("version").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -329,8 +330,45 @@ export const orgQuotas = sqliteTable("org_quotas", {
   members: integer("members").notNull().default(50),
   budgetUsd: real("budget_usd").notNull().default(100),
   mcpServers: integer("mcp_servers").notNull().default(20),
+  vcpu: integer("vcpu").notNull().default(12),
+  memoryMb: integer("memory_mb").notNull().default(24576),
+  pvcCount: integer("pvc_count").notNull().default(4),
+  storageGb: integer("storage_gb").notNull().default(80),
   updatedAt: integer("updated_at").notNull().default(0),
 });
+
+/** Team-level runtime quota. Runtime checks choose the stricter of org and team limits. */
+export const teamQuotas = sqliteTable("team_quotas", {
+  teamId: text("team_id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  workspaces: integer("workspaces").notNull().default(10),
+  members: integer("members").notNull().default(50),
+  budgetUsd: real("budget_usd").notNull().default(100),
+  mcpServers: integer("mcp_servers").notNull().default(20),
+  vcpu: integer("vcpu").notNull().default(12),
+  memoryMb: integer("memory_mb").notNull().default(24576),
+  pvcCount: integer("pvc_count").notNull().default(4),
+  storageGb: integer("storage_gb").notNull().default(80),
+  updatedAt: integer("updated_at").notNull().default(0),
+});
+
+/** Task markers used by the destroy precheck. No execution payload is stored here. */
+export const workspaceTasks = sqliteTable(
+  "workspace_tasks",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    status: text("status").notNull(),
+    title: text("title").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_workspace_tasks_org_workspace_status").on(table.orgId, table.workspaceId, table.status),
+    index("idx_workspace_tasks_org_status").on(table.orgId, table.status),
+  ],
+);
 
 export const mcpCallLogs = sqliteTable("mcp_call_logs", {  id: text("id").primaryKey(),
   orgId: text("org_id").notNull(),
