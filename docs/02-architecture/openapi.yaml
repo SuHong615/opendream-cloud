@@ -585,6 +585,7 @@ paths:
       - workspace-entitlements
       operationId: applyWorkspaceEntitlement
       summary: Apply for a workspace entitlement; non-revoked duplicates return 409.
+      description: Builders and org_admin may apply. An org_admin may not approve their own request; self-approval returns 403 forbidden with reason authz_forbidden.
       requestBody:
         required: false
         content:
@@ -682,6 +683,7 @@ paths:
       - workspace-entitlements
       operationId: approveWorkspaceEntitlement
       summary: Approve a pending entitlement; org_admin or team_admin.
+      description: The applicant cannot approve their own entitlement, including when the applicant is an org_admin; this returns 403 forbidden with reason authz_forbidden.
       responses:
         '200':
           description: Approved workspace entitlement.
@@ -6507,7 +6509,7 @@ components:
           type: array
           items:
             type: string
-          description: 计算后的权限点，如 `workspace.create`、`org.members.manage`
+          description: 计算后的权限点，如 `workspace.create`、`org.members.manage`；org_admin 额外拥有 `workspace.entitlement.apply`。
         roles_allowed:
           type: array
           items:

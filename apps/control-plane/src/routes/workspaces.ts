@@ -300,17 +300,17 @@ export function registerWorkspaceRoutes(app: FastifyInstance, ctx: AppContext): 
       });
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
+    if (existing.state === "deleting" || existing.state === "deleted") {
+      throw conflict("workspace is being deleted", "workspace_not_ready");
+    }
+    await requireActiveWorkspaceEntitlement(ctx, request, principal, existing.team_id);
     if (existing.state === "stopped") {
-      await requireActiveWorkspaceEntitlement(ctx, request, principal, existing.team_id);
       ctx.provisioner.start(existing.id);
       const row = await findWorkspace(ctx.dbPort, existing.id) ?? existing;
       return reply.code(202).send(serializeWorkspace(ctx.env, row));
     }
     if (existing.state === "provisioning" || existing.state === "starting") {
       return reply.code(202).send(serializeWorkspace(ctx.env, existing));
-    }
-    if (existing.state === "deleting" || existing.state === "deleted") {
-      throw conflict("workspace is being deleted", "workspace_not_ready");
     }
     return reply.code(200).send(serializeWorkspace(ctx.env, existing));
   });

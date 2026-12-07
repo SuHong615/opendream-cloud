@@ -9,6 +9,7 @@ import { newApiKey, randomId } from "../lib/crypto";
 import { auditFromRequest } from "../services/audit";
 import { requirePermission } from "../services/authz";
 import { uploadExport } from "../services/export-storage";
+import { bootstrapWorkspaceEntitlement } from "../repositories/workspace-entitlements";
 import { canonicalRole } from "../lib/permissions";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
@@ -82,6 +83,13 @@ export function registerBacklogRoutes(app: FastifyInstance, ctx: AppContext): vo
           principal.userId,
           now,
         ]);
+        await bootstrapWorkspaceEntitlement(tx, {
+          orgId,
+          userId: principal.userId,
+          teamId,
+          now,
+          source: "org_create",
+        });
       },
       { userId: principal.userId },
     );

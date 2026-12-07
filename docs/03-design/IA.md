@@ -47,10 +47,12 @@ Library 是跨 Work、Studio、Admin 的共享资产层，不是第四个独立�
 | `builder` | 构建员工、Workflow、应用和军团，提交发布与部署 | `/studio/projects` | 生产发布、部署受 Team ACL、grant 与审批约束 |
 | `operator` | 处理运行异常、接管、停止和恢复 Deployment | `/admin/runtime` | 不默认读取员工工作内容 |
 | `team_admin` | 管理本团队、成员、资源、权益审批和成本 | `/admin/org` | 不能越过 org 级安全策略 |
-| `org_admin` | 治理全租户身份、模型、能力、MCP、运行、文件与配额 | `/admin/org` | 所有敏感操作仍受审计与合规约束 |
+| `org_admin` | 治理全租户身份、模型、能力、MCP、运行、文件、配额与工作区权益 | `/admin/org` | 所有敏感操作仍受审计与合规约束 |
 | `auditor` | 只读检查元数据、审计、成本和合规证据 | `/admin/audit` | 不返回敏感内容或业务正文 |
 
 角色是租户内授权起点，不替代 Team ACL 和资源 grant。所有跨租户访问按 404 处理；同租户跨团队无权按 403 处理并记录 `authz.denied`。
+
+新建个人或自建组织的创建者由服务端在同一事务内自动获得默认 Team 的一条 active Workspace 权益，并写入 `workspace_entitlement.bootstrap` 审计；通过邀请、JIT 或 SCIM 加入既有组织的成员不自动获得权益。`org_admin` 额外拥有 `workspace.entitlement.apply`，但任何申请人均不能审批自己的申请，服务端返回 403 并记录 `authz.denied`。
 
 ### 3.2 权限可见性
 

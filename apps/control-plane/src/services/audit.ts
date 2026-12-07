@@ -2,6 +2,7 @@
 // Copyright 2026 suhong
 // Author: suhong
 import type { Sqlite } from "../db/client";
+import type { DatabasePort } from "../db/port";
 import type { Principal } from "../types";
 import type { AppContext } from "../context";
 import { randomId } from "../lib/crypto";
@@ -26,30 +27,8 @@ const INSERT_AUDIT = `INSERT INTO audit_logs (id, org_id, actor_type, actor_id, 
   resource_id, outcome, detail, request_id, created_at)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-/** SQLite test adapter path: synchronous, keeps existing unit-test assertions deterministic. */
-export function writeAudit(sqlite: Sqlite, input: AuditInput): void {
-  sqlite
-    .query(INSERT_AUDIT)
-    .run(
-      randomId(),
-      input.orgId,
-      input.actorType,
-      input.actorId ?? null,
-      input.actorIp ?? null,
-      input.userAgent ?? null,
-      input.action,
-      input.resourceType,
-      input.resourceId ?? null,
-      input.outcome,
-      JSON.stringify(input.detail ?? {}),
-      input.requestId ?? null,
-      Date.now(),
-    );
-}
-
-/** PostgreSQL path: tenant context is explicit so audit rows are never written without org scope. */
-export async function writeAuditAsync(ctx: AppContext, input: AuditInput): Promise<void> {
-  const params = [
+function auditParams(input: AuditInput, now: number): unknown[] {
+  return [
     randomId(),
     input.orgId,
     input.actorType,
@@ -62,8 +41,23 @@ export async function writeAuditAsync(ctx: AppContext, input: AuditInput): Promi
     input.outcome,
     JSON.stringify(input.detail ?? {}),
     input.requestId ?? null,
-    Date.now(),
+    now,
   ];
+}
+
+/** SQLite test adapter path: synchronous, keeps existing unit-test assertions deterministic. */
+export function writeAudit(sqlite: Sqlite, input: AuditInput): void {
+  sqlite.query(INSERT_AUDIT).run(...(auditParams(input, Date.now()) as never[]));
+}
+
+/** Write an audit row on the caller's transaction, preserving atomic bootstrap semantics. */
+export async function writeAuditInTransaction(tx: DatabasePort, input: AuditInput): Promise<void> {
+  await tx.run(INSERT_AUDIT, auditParams(input, Date.now()));
+}
+
+/** PostgreSQL path: tenant context is explicit so audit rows are never written without org scope. */
+export async function writeAuditAsync(ctx: AppContext, input: AuditInput): Promise<void> {
+  const params = auditParams(input, Date.now());
   if (input.orgId) {
     await ctx.dbPort.withTenant(input.orgId, async (tx) => {
       await tx.run(INSERT_AUDIT, params);
