@@ -23,7 +23,7 @@ import {
 } from "@/lib/app-collab-mock";
 import {
   APP_STATE_LABEL,
-  ROLE_LABEL,
+  APP_ROLE_LABEL,
   can,
   type AppAuditEvent,
   type AppMember,
@@ -239,7 +239,7 @@ export default function AppDetailPage() {
                     {APP_STATE_LABEL[app.state] ?? app.state}
                   </span>
                   <span className="oc-badge oc-badge-primary" data-testid="app-role-badge">
-                    我的角色：{ROLE_LABEL[role]}
+                    我的角色：{APP_ROLE_LABEL[role]}
                   </span>
                 </div>
                 <h1 className="mt-2 text-2xl font-semibold">{app.name}</h1>

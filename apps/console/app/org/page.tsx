@@ -4,6 +4,7 @@
 // Copyright 2026 suhong
 // Author: suhong
 import Link from "next/link";
+import { ROLE_LABEL } from "@opendream-cloud/shared/permissions";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
@@ -11,14 +12,9 @@ import { ApiError, api } from "@/lib/api";
 import type { OrgMember, OrgQuota } from "@/lib/m5-types";
 import type { Me, Team, TeamMember } from "@/lib/types";
 
-const ROLE_LABEL: Record<string, string> = {
-  org_admin: "组织管理员",
-  team_admin: "团队管理员",
-  builder: "构建者",
-  operator: "运维",
-  viewer: "查看者",
-  auditor: "审计员",
-};
+function roleLabel(role: string): string {
+  return ROLE_LABEL[role as keyof typeof ROLE_LABEL] ?? role;
+}
 
 type ToastItem = { id: number; tone: "ok" | "err"; message: string };
 type TeamWithMembers = { team: Team; members: TeamMember[] };
@@ -127,7 +123,7 @@ export default function OrgPage() {
     try {
       const updated = await api.updateOrgMemberRole(memberId, role);
       setMembers((items) => items.map((item) => item.id === member.id ? { ...item, ...updated, role } : item));
-      toast(`角色已更新为${ROLE_LABEL[role] ?? role}。`);
+      toast(`角色已更新为${roleLabel(role)}。`);
     } catch (err) {
       toast(errorMessage(err), "err");
     } finally {
@@ -164,7 +160,7 @@ export default function OrgPage() {
         </div>
 
         <section className="mt-6 grid gap-4 md:grid-cols-3" aria-label="组织概览">
-          <div className="oc-card p-5"><div className="text-2xs text-fg-tertiary">当前角色</div><div className="mt-1 text-lg font-semibold" data-testid="org-current-role">{ROLE_LABEL[me.active_role] ?? me.active_role}</div></div>
+          <div className="oc-card p-5"><div className="text-2xs text-fg-tertiary">当前角色</div><div className="mt-1 text-lg font-semibold" data-testid="org-current-role">{roleLabel(me.active_role)}</div></div>
           <div className="oc-card p-5"><div className="text-2xs text-fg-tertiary">成员</div><div className="mt-1 text-lg font-semibold" data-testid="org-member-count">{members.length}{quota?.members ? ` / ${quota.members}` : ""}</div></div>
           <div className="oc-card p-5"><div className="text-2xs text-fg-tertiary">团队</div><div className="mt-1 text-lg font-semibold" data-testid="org-team-count">{teams.length}</div></div>
         </section>
@@ -215,9 +211,9 @@ export default function OrgPage() {
                       <td className="px-5 py-3">
                         {canAssignRole ? (
                           <select className="oc-input h-9 py-1" value={member.role} disabled={busy === `role-${memberId}`} onChange={(event) => void changeRole(member, event.target.value)} data-testid={`org-role-${memberId}`}>
-                            {allowedRoles.map((role) => <option key={role} value={role}>{ROLE_LABEL[role] ?? role}</option>)}
+                            {allowedRoles.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
                           </select>
-                        ) : <span>{ROLE_LABEL[member.role] ?? member.role}</span>}
+                        ) : <span>{roleLabel(member.role)}</span>}
                       </td>
                     </tr>
                   );
@@ -244,7 +240,7 @@ export default function OrgPage() {
             <input id="invite-email" className="oc-input" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@company.com" data-testid="org-invite-email" />
             <label className="oc-field-label mt-3" htmlFor="invite-role">角色</label>
             <select id="invite-role" className="oc-input" value={inviteRole} onChange={(event) => setInviteRole(event.target.value)} data-testid="org-invite-role">
-              {allowedRoles.map((role) => <option key={role} value={role}>{ROLE_LABEL[role] ?? role}</option>)}
+              {allowedRoles.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
             </select>
             <div className="mt-5 flex justify-end gap-2">
               <Button onClick={() => setInviteOpen(false)}>取消</Button>

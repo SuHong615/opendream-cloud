@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
+import { ROLE_LABEL } from "@opendream-cloud/shared/permissions";
 export type AppRole = "owner" | "admin" | "editor" | "operator" | "viewer";
 export type AppAction =
   | "view"
@@ -146,12 +147,12 @@ export const APP_ROLE_ACTIONS: Record<AppRole, AppAction[]> = {
   viewer: ["view"],
 };
 
-export const ROLE_LABEL: Record<AppRole, string> = {
+export const APP_ROLE_LABEL: Record<AppRole, string> = {
   owner: "所有者",
   admin: "管理员",
   editor: "编辑者",
   operator: "运维者",
-  viewer: "查看者",
+  viewer: ROLE_LABEL.viewer,
 };
 
 export const ROLE_DESC: Record<AppRole, string> = {

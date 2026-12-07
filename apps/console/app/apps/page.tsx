@@ -11,7 +11,7 @@ import { ApiError, api, isUnavailable, relativeTime } from "@/lib/api";
 import { mockApps } from "@/lib/app-collab-mock";
 import {
   APP_STATE_LABEL,
-  ROLE_LABEL,
+  APP_ROLE_LABEL,
   type AppSummary,
 } from "@/lib/app-collab-types";
 
@@ -262,7 +262,7 @@ export default function AppsPage() {
                         className="oc-badge oc-badge-primary"
                         data-testid="app-role-badge"
                       >
-                        我的角色：{ROLE_LABEL[role]}
+                        我的角色：{APP_ROLE_LABEL[role]}
                       </span>
                     )}
                     <span>1C2G</span>
