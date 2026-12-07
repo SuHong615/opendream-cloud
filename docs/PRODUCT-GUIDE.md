@@ -266,7 +266,7 @@ shared/dedicated 不维护两份代码或两份领域模型。双模部署是交
 | 应用构建深度 | Agent App + Workflow App | Studio P1 只交付两类可治理应用；低代码/全代码构建放 P3 |
 | Desktop/Mobile P1 边界 | 查看、审批、通知、轻应用 | 完整离线写入放 P2，Cloud 始终是唯一权威 |
 | 试点 region 与数据驻留 | 上海 | 对象存储、备份与运行面同境，跨 region 不进入 P1 |
-| Workspace 与 Dedicated Pod 权益 | 分层套餐 | 基础层含 Workspace；高阶层叠加 Dedicated Pod 配额、运行保障与支持等级 |
+| Workspace 与 Dedicated Pod 权益 | 分层套餐 | 基础层含 Workspace；高阶层叠加 Dedicated Pod 配额与运行保障 |
 
 这些决定不改变对象契约，但必须进入 M4b/M4c/M4d 的实现与验收；v3 UI 仍需在相关契约冻结后启动。
 
