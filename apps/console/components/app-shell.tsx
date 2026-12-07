@@ -5,26 +5,13 @@
 // Author: suhong
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { ROLE_LABEL } from "@opendream-cloud/shared/permissions";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { EmptyState, ErrorState } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
+import { visibleNavigation, type NavIcon, type NavItem } from "@/lib/navigation";
 import { isP0Mode, isP0PathAllowed } from "@/lib/p0";
 import type { Me } from "@/lib/types";
-
-type NavItem = {
-  href: string;
-  label: string;
-  icon: ReactNode;
-};
-
-const ROLE_LABEL: Record<string, string> = {
-  org_admin: "组织管理员",
-  team_admin: "团队管理员",
-  builder: "构建者",
-  operator: "运维",
-  viewer: "查看者",
-  auditor: "审计员",
-};
 
 function Svg({ children, size = 17 }: { children: ReactNode; size?: number }) {
   return (
@@ -34,7 +21,7 @@ function Svg({ children, size = 17 }: { children: ReactNode; size?: number }) {
   );
 }
 
-const ICONS = {
+const NAV_ICONS: Record<NavIcon, ReactNode> = {
   workspaces: <Svg><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></Svg>,
   org: <Svg><circle cx="9" cy="8" r="3" /><path d="M3 20c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M16 8.5a2.5 2.5 0 1 0 0-5M18 20c-.2-2.2-1-3.7-2.4-4.6" /></Svg>,
   models: <Svg><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></Svg>,
@@ -43,17 +30,8 @@ const ICONS = {
   onboarding: <Svg><path d="M5 4h14v16H5z" /><path d="M8 8h8M8 12h8M8 16h5" /></Svg>,
 };
 
-const NAV: NavItem[] = [
-  { href: "/workspaces", label: "我的工作区", icon: ICONS.workspaces },
-  { href: "/org", label: "组织与团队", icon: ICONS.org },
-  { href: "/models", label: "模型中心", icon: ICONS.models },
-  { href: "/skills", label: "能力目录", icon: ICONS.skills },
-  { href: "/audit", label: "审计/用量/配额", icon: ICONS.audit },
-  { href: "/onboarding", label: "企业接入检查清单", icon: ICONS.onboarding },
-];
-
-function currentNav(pathname: string): NavItem | undefined {
-  return NAV.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+function currentNav(pathname: string, items: readonly NavItem[]): NavItem | undefined {
+  return items.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
 }
 
 function initials(name: string): string {
@@ -61,7 +39,7 @@ function initials(name: string): string {
 }
 
 function roleLabel(role: string): string {
-  return ROLE_LABEL[role] ?? role;
+  return ROLE_LABEL[role as keyof typeof ROLE_LABEL] ?? role;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -74,7 +52,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [switching, setSwitching] = useState(false);
-  const current = currentNav(pathname);
+  const visibleNav = me ? visibleNavigation(me.permissions) : [];
+  const current = currentNav(pathname, visibleNav);
   const frozen = isP0Mode() && !isP0PathAllowed(pathname);
 
   const loadIdentity = useCallback(async () => {
@@ -188,13 +167,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav className="oc-scroll flex-1 overflow-y-auto px-2 pb-4" aria-label="主导航">
         <div className="px-3 pb-1.5 pt-2 text-2xs font-semibold tracking-wider text-fg-tertiary">{!collapsed && "P0 MODULES"}</div>
         <ul className="space-y-0.5">
-          {NAV.map((item) => {
+          {visibleNav.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <li key={item.href}>
                 <Link href={item.href} aria-current={active ? "page" : undefined} data-testid={`nav-${item.href.replace("/", "")}`} title={collapsed ? item.label : undefined} className={`group relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors ${active ? "font-medium text-primary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`} style={active ? { background: "var(--oc-primary-subtle)" } : undefined}>
                   {active && <span aria-hidden="true" className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r" style={{ background: "var(--oc-primary)" }} />}
-                  <span className={active ? "text-primary" : "text-fg-tertiary group-hover:text-fg-secondary"}>{item.icon}</span>
+                  <span className={active ? "text-primary" : "text-fg-tertiary group-hover:text-fg-secondary"}>{NAV_ICONS[item.icon]}</span>
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </Link>
               </li>

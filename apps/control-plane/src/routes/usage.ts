@@ -83,7 +83,7 @@ export function registerUsageRoutes(app: FastifyInstance, ctx: AppContext): void
       z.object({
         from: z.string().optional(),
         to: z.string().optional(),
-        group_by: z.enum(["user", "workspace", "model", "team", "day", "hour", "none"]).optional(),
+        group_by: z.enum(["org", "team", "user", "model", "workspace", "day", "hour", "none"]).optional(),
         workspace_id: z.string().optional(),
         user_id: z.string().optional(),
         model_id: z.string().optional(),
@@ -104,7 +104,7 @@ export function registerUsageRoutes(app: FastifyInstance, ctx: AppContext): void
       return true;
     });
     const summary = summarize(filtered);
-    const groupBy = query.group_by === "team" || query.group_by === "user" || query.group_by === "model" ? (query.group_by as UsageGroupBy) : null;
+    const groupBy: UsageGroupBy | undefined = query.group_by;
     const emails = groupBy === "user" ? await loadUserEmails(ctx, principal.orgId, [...new Set(filtered.map((row) => row.user_id).filter((id): id is string => Boolean(id)))]) : new Map();
     const unattributedRows = filtered.filter((row) => row.unattributed);
     return {
@@ -114,7 +114,7 @@ export function registerUsageRoutes(app: FastifyInstance, ctx: AppContext): void
       currency: "USD",
       scope: { kind: scope.kind, team_ids: scope.teamIds },
       summary: serializeAggregate(summary),
-      items: groupBy ? groupUsage(filtered, groupBy, emails) : [],
+      items: groupUsage(filtered, groupBy ?? "none", emails, principal.orgId),
       attribution: {
         unattributed_requests: unattributedRows.reduce((count, row) => count + 1, 0),
         unattributed_cost_usd: unattributedRows.reduce((cost, row) => cost + Number(row.cost_usd ?? 0), 0).toFixed(6),

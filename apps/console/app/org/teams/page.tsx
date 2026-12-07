@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
+import { ROLE_LABEL } from "@opendream-cloud/shared/permissions";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
@@ -10,7 +11,7 @@ import { ApiError, api } from "@/lib/api";
 import type { Me, Team, TeamMember } from "@/lib/types";
 
 const TEAM_ROLE_LABEL: Record<string, string> = {
-  team_admin: "团队管理员",
+  team_admin: ROLE_LABEL.team_admin,
   lead: "负责人",
   member: "成员",
   viewer: "只读成员",
