@@ -20,6 +20,12 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  name: platform-system
+  labels: { pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/enforce-version: latest }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   name: opencode-apps
   labels: { pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/enforce-version: latest }
 ---
@@ -27,8 +33,9 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: ws-org-demo
+  name: opencode-tenant-org-demo
   labels:
     opencode.cloud/org-id: org-demo
+    opendream.cloud/org-id: org-demo
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest

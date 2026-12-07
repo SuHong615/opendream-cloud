@@ -18,6 +18,7 @@ controlPlane:
     limits: { cpu: 500m, memory: 512Mi }
   env:
     DESTROY_COOLDOWN_MIN: "5"
+    PROVISIONER: "k8s"
     # Secure defaults. values-dev.yaml is the only Helm overlay allowed to enable these.
     ALLOW_DEV_LOGIN: "0"
     OIDC_MOCK: "0"
@@ -66,9 +67,11 @@ app:
 
 namespace:
   create: false
-  workspacesPrefix: ws-
+  workspacesPrefix: opencode-tenant-
+  demo: opencode-tenant-org-demo
   system: opencode-system
   control: opencode-control
+  platform: platform-system
   gateway: opencode-gateway
   apps: opencode-apps
 
@@ -81,10 +84,10 @@ networkPolicy:
 quota:
   enabled: true
   workspace:
-    cpu: "4000"
-    memory: 8000Gi
-    pvcs: 1200
-    storage: 24Ti
+    cpu: "12"
+    memory: 24Gi
+    pvcs: 4
+    storage: 80Gi
   app:
     cpu: "300"
     memory: 600Gi

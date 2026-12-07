@@ -2,9 +2,11 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: default-deny-all
-  namespace: {{ .Values.namespace.workspacesPrefix }}demo
-  labels: {{- include "opendream-cloud.labels" . | nindent 4 }}
+  name: tenant-default-deny
+  namespace: {{ .Values.namespace.demo }}
+  labels:
+    {{- include "opendream-cloud.labels" . | nindent 4 }}
+    opendream.cloud/org-id: org-demo
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -12,13 +14,16 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: workspace-allow
-  namespace: {{ .Values.namespace.workspacesPrefix }}demo
-  labels: {{- include "opendream-cloud.labels" . | nindent 4 }}
+  name: ws-demo-allow
+  namespace: {{ .Values.namespace.demo }}
+  labels:
+    {{- include "opendream-cloud.labels" . | nindent 4 }}
+    opencode.cloud/org-id: org-demo
+    opencode.cloud/workspace-id: ws-demo
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: opencode-workspace
+      opencode.cloud/workspace-id: ws-demo
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -35,9 +40,36 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespace.control }}
+      ports:
+        - { protocol: TCP, port: 4000 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespace.platform }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: memory-service
+      ports:
+        - { protocol: TCP, port: 4107 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespace.platform }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-hub
+      ports:
+        - { protocol: TCP, port: 4104 }
     - to:
         - namespaceSelector:
             matchLabels:

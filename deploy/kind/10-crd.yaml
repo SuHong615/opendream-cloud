@@ -90,6 +90,16 @@ spec:
                         - retain
                         - snapshot-then-delete
                         - delete
+                desiredState:
+                  type: string
+                  enum:
+                    - running
+                    - stopped
+                    - deleting
+                snapshotId:
+                  type: string
+                snapshotConfirmed:
+                  type: boolean
                 runtime:
                   type: object
                   description: optional runtime overrides (command/args/probe)
