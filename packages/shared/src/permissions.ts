@@ -101,6 +101,7 @@ export const ORG_ADMIN_PERMISSIONS = [
   "capability.grant",
   "capability.use",
   "workspace.entitlement.read",
+  "workspace.entitlement.apply",
   "workspace.entitlement.approve",
   "workspace.entitlement.revoke",
   "workspace.entitlement.always_on",

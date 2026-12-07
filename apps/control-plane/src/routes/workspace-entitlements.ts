@@ -230,6 +230,18 @@ export function registerWorkspaceEntitlementRoutes(app: FastifyInstance, ctx: Ap
     const row = await requireEntitlementByOrg(ctx, principal.orgId, id);
     await requireTeamScopedWrite(ctx, request, principal, row, "workspace.entitlement.approve");
     if (row.state !== "pending") throw conflict("only pending entitlements can be approved", "workspace_not_ready");
+    if (row.user_id === principal.userId) {
+      auditFromRequest(ctx, {
+        request,
+        principal,
+        action: "authz.denied",
+        resourceType: "workspace_entitlement",
+        resourceId: id,
+        outcome: "denied",
+        detail: { reason: "self_approval_forbidden", team_id: row.team_id },
+      });
+      throw forbidden("cannot approve your own workspace entitlement", { reason: "self_approval_forbidden" });
+    }
     const updated = await decideWorkspaceEntitlement(ctx, {
       orgId: principal.orgId,
       id,
