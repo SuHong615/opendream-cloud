@@ -1,4 +1,4 @@
-﻿-- 0018_p0_m4b1_runtime_lifecycle.sql — runtime quota and workspace lifecycle parity.
+-- 0018_p0_m4b1_runtime_lifecycle.sql — runtime quota and workspace lifecycle parity.
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS snapshot_confirmed boolean NOT NULL DEFAULT false;
 
 ALTER TABLE org_quotas ADD COLUMN IF NOT EXISTS vcpu integer NOT NULL DEFAULT 12;
