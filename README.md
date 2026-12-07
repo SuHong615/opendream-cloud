@@ -1,235 +1,249 @@
 # OpenDream Cloud
 
-> **企业 AI Native 基础设施（AI Native Infrastructure）**
->
-> **4 个功能平面 + 1 个横切质量平面 + 基础设施**：
-> **AgentCore（执行）· OpenCode Harness（工程）· LoopForge（编排）· 数字军团指挥中心（应用）**，由 **AgentLoop（质量/治理）** 横切，底座是模型/MCP/Skill/身份/审计/配额。
->
-> > 说明：这不是“五层线性堆叠”。AgentCore 提供运行时与边界治理原语；AgentLoop 是跨运行时的质量平面；OpenCode Harness 是协议与工程入口；LoopForge 是持久化编排；指挥中心只读投影 + 幂等控制命令。
+> **企业 AI 工作与开发平台。** 把企业知识、能力、流程与执行环境放进同一套可治理的平台，而不是再做一个聊天框或单点 Agent 搭建器。
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-alpha-orange.svg)](docs/04-reviews/COMPLETION-AUDIT.md)
-[![Bun](https://img.shields.io/badge/runtime-Bun%201.4-black.svg)](https://bun.sh)
-[![Next.js](https://img.shields.io/badge/console-Next.js%2015-black.svg)](https://nextjs.org)
-[![Self-hosted](https://img.shields.io/badge/deploy-self--hosted-526ce8.svg)](deploy/local/docker-compose.yml)
+[![Status](https://img.shields.io/badge/status-P0%20Preview-yellow.svg)](docs/02-architecture/ARCHITECTURE.md)
+[![Bun](https://img.shields.io/badge/runtime-Bun%201.4%2B-black.svg)](https://bun.sh)
+[![Node](https://img.shields.io/badge/runtime-Node%2022%2B-339933.svg)](https://nodejs.org)
+[![Helm](https://img.shields.io/badge/deploy-Helm-0f1689.svg)](deploy/helm/opendream-cloud/Chart.yaml)
 
-> ⚠️ **Alpha / 非生产级**：当前适合方案验证、私有化试点与二次开发；真实 AgentCore Runtime、AgentLoop 回测/安全闭环、K8s HA、企业 SSO/SCIM 仍需补齐。详见 [完成度审计](docs/04-reviews/COMPLETION-AUDIT.md)。
->
-> **非官方声明**：OpenDream Cloud 是独立项目，基于开源 [opencode](https://github.com/anomalyco/opencode) 构建 Harness 工程，**不是** opencode 官方发行版/云服务；LoopForge 为独立实现，与 [Tencent/LoopForge](https://github.com/Tencent/LoopForge) 无隶属关系。
+> [!WARNING]
+> **当前阶段：P0 Governed Platform Preview，非生产级。** 本阶段验证身份、租户隔离、能力授权、工作区权益、配额与审计等治理底座；不承诺生产 SLA、企业级高可用或 P1/P2 业务闭环。能力边界以 [架构说明](docs/02-architecture/ARCHITECTURE.md) 与 [Known Gaps](apps/control-plane/KNOWN_GAPS.md) 为准。
 
-## 1. 我们建设什么
+> **独立项目声明：** OpenDream Cloud 不是 opencode 官方产品；LoopForge 为独立实现，与 Tencent/LoopForge 无隶属关系。
 
-**企业 AI Native 基础设施**，不是聊天框，不是单点 Agent 搭建器。
+## 1. 这是什么
 
-```text
-┌─────────────────────────────────────────────────────────────────────┐
-│ 应用平面：数字化军团指挥中心                                        │
-│ 数字孪生指挥作战中心：任务/军团/资源/风险/审批/干预/复盘/组合        │
-│ 只读投影 + 幂等控制命令；不持有编排状态                              │
-├─────────────────────────────────────────────────────────────────────┤
-│ 编排平面：LoopForge                                                 │
-│ SOP/角色数字人/小队/军团/门禁；事件历史/信号/定时器/补偿            │
-│ 构建在 AgentCore 之上                                               │
-├─────────────────────────────────────────────────────────────────────┤
-│ 工程平面：OpenCode Harness                                          │
-│ 一个 Harness 协议，两种运行时（云端/端侧）                          │
-│ 会话/工具循环/权限/MCP/工作区；不定义业务流程                       │
-├─────────────────────────────────────────────────────────────────────┤
-│ 执行平面：AgentCore Runtime                                         │
-│ Session/Run/Tool/Workspace/Sandbox/State/Memory + 边界 PEP          │
-├─────────────────────────────────────────────────────────────────────┤
-│ 横切质量平面：AgentLoop                                             │
-│ Trace/审计/评测/数据集/实验/回放/回测/安全/发布门禁                 │
-├─────────────────────────────────────────────────────────────────────┤
-│ 基础设施：模型 / MCP / Skill / Prompt / 身份 / 审计 / 配额 / 数据    │
-└─────────────────────────────────────────────────────────────────────┘
-```
+OpenDream Cloud 面向企业，把“人如何工作”“员工如何构建 AI 能力”“组织如何治理资产与风险”放在同一个平台中。它的核心不是单个 Agent，而是：
 
-### 平面职责
+- 多租户身份、权限、配额、审计和成本归属；
+- 可复用的能力目录与资源级授权；
+- 受权益和策略约束的工作区执行环境；
+- 从构建、发布到运行的可治理交付链路。
 
-| 平面 | 定位 | 关键能力 | 不拥有 |
-| --- | --- | --- | --- |
-| **AgentCore** | 执行平面 | Session、Run、Tool、Workspace、Sandbox、State、Memory、边界 PEP | 业务流程/评测/指挥 |
-| **OpenCode Harness** | 工程平面 | 云/端 Harness 协议、工具循环、权限、MCP、工作区 | 跨会话 SOP/审批台账 |
-| **LoopForge** | 编排平面 | SOP、角色数字人、小队/军团、门禁、事件历史 | 运行时/沙箱/评测 |
-| **AgentLoop** | 横切质量平面 | Trace、审计、Eval、Dataset、Experiment、回放/回测、门禁 | Agent 执行/沙箱生命周期 |
-| **数字军团指挥中心** | 应用平面 | 数字孪生态势、风险、干预、复盘、组合 | 执行 Agent/编排状态 |
+当前只兑现 P0 已合入的能力。目录中存在页面或服务注册入口，不代表对应业务能力已经完成；P0 空态壳与 P1 规划在 [核心对象状态](#5-核心对象与阶段状态) 中逐项标注。
 
-## 2. 面向谁
+## 2. 产品结构
 
-- **AI Native Builder**：用 OpenCode Harness 快速构建/接入/分享应用；
-- **领域专家/角色设计师**：用 LoopForge 从流程识别角色，定义角色数字人，编成军团；
-- **开发者**：扩展 AgentCore、工具、MCP、Harness；
-- **平台/质量工程师**：用 AgentLoop 做可观测、评测、实验、安全、回测；
-- **作战指挥官/业务负责人**：在军团指挥中心指挥、干预、复盘；
-- **平台/IT 管理员**：私有化、权限、成本、安全；
-- **企业高管**：组合价值与 AI Native 转型；
-- **普通员工**：用数字同事完成日常工作。
+### 2.1 四层业务
 
-## 3. 面向任何业务
-
-平台是横向 AI Native 基础设施，行业差异由 **角色包 + SOP 包 + MCP 连接器 + 行业模板** 解决：
-
-- 软件研发：需求→实现→测试→评审→发布；
-- 客户运营：工单→分诊→答复→升级；
-- 财务：票据→对账→异常→审批；
-- 供应链：预测→补货→异常→协同；
-- HR/IT：入职→政策→工单；
-- 销售/售前：线索→方案→报价；
-- 数据：取数→分析→报告。
-
-## 4. 为什么是现在：5 看 3 定与 SWOT
-
-### 5 看
-
-| 维度 | 判断 |
-| --- | --- |
-| **看宏观** | AI Native 成为企业底座；Agent 从问答走向执行；私有化/治理/成本成为刚需 |
-| **看行业** | 编码 Agent 强但偏单点；云 Agent 平台强但绑定；企业缺少自己的 AI Native 基建 |
-| **看客户** | Builder 缺构建/分享；领域专家缺角色化；指挥官缺指挥台；质量团队缺闭环 |
-| **看竞争** | LoopForge/Codex/Claude Code、云 Agent 平台、Dify/Coze、RPA、自研框架 |
-| **看自己** | 4+1+1 平面叙事 + 全栈私有化是优势；AgentCore/AgentLoop 真实能力、IA/UX、案例是短板 |
-
-### 3 定
-
-- **定战略**：企业 AI Native 基础设施，不做单点工具/封闭 SaaS。
-- **定目标**：先以软件交付为楔子，建立设计伙伴与真实闭环，再复制行业包与伙伴生态。
-- **定路径**：AgentCore → AgentLoop → OpenCode Harness → LoopForge → 指挥中心 → 行业包/生态。
-
-### SWOT 摘要
-
-| | 机会（O） | 威胁（T） |
+| 业务层 | 用户看到什么 | 当前状态 |
 | --- | --- | --- |
-| **优势（S）** | 4+1+1 平面叙事 + 全栈私有化；opencode Harness 云边一致；LoopForge/指挥中心差异化 | 用私有化/治理对抗云厂商；用行业深度对抗价格战；用开源对抗克隆 |
-| **劣势（W）** | 用设计伙伴补案例；行业包补交付；开源补品牌 | 收缩范围，先做一条真实闭环，避免大而全 |
+| **Work** | 日常工作入口、会话、任务、结果、工作区，以及位于 `/work/apps` 的 App Center | 身份、会话和工作区为 P0 真实能力；App Center 为 P0 注册壳与真实空态 |
+| **Studio** | 构建 Agent、Workflow、App 与可复用能力的生产界面 | 能力目录与授权为 P0 真实能力；构建、发布与运行闭环属于 P1 |
+| **Library** | 组织级知识、能力、模板与可复用资产的共享层 | 能力目录为 P0 真实能力；Knowledge、FileSpace 等为 P1 规划 |
+| **Admin** | 组织、Team、成员、模型、配额、审计、用量与成本归属 | P0 真实能力 |
 
-**机会点**：软件交付军团（P0）→ OpenCode Harness 构建/分享（P0）→ 军团指挥中心（P1）→ 行业包（P1）→ 生态市场（P2）。
+Library 是 Work 与 Studio 共用的业务层，不单独设置外部门户。四层业务是产品信息架构，不是技术部署分层。
 
-## 5. 产品规划与 90 天
+### 2.2 三个外部门户与三个客户端
 
-| 阶段 | 目标 |
-| --- | --- |
-| **Phase 0 收口** | 导航收敛为「指挥 / 编排 / 构建 / 质量 / 能力 / 治理」；旧路由重定向；IA/领域模型定稿 |
-| **Phase 1 骨架** | AgentCore Runtime 抽象、LoopForge 编排、OpenCode Harness 统一接入、指挥中心原型 |
-| **Phase 2 闭环** | AgentLoop 可观测/评测/实验/安全/沙箱/回测；真实执行器；NATS |
-| **Phase 3 规模化** | 行业包、伙伴、市场、K8s HA/SSO/安全 |
+| 外部门户 | 主要职责 | 对应业务层 |
+| --- | --- | --- |
+| **Work** | 用户完成工作、进入工作区、使用与发现 App | Work + Library |
+| **Studio** | 创建和发布 Agent、Workflow、App 及能力资产 | Studio + Library |
+| **Admin** | 管理租户、权限、安全、模型、配额与审计 | Admin |
 
-**90 天硬指标**：3 家设计伙伴；一条真实闭环；Builder 首个应用 < 30 分钟；指挥官从态势到干预 ≤ 3 次点击；角色复用率 ≥ 40%；AgentCore/AgentLoop PoC。
+| 客户端 | 定位 | 当前状态 |
+| --- | --- | --- |
+| **Cloud Web** | 权威客户端与统一治理入口 | P0 已有，入口为 `apps/console` |
+| **Desktop** | 云侧治理下的本地工作与开发能力 | P0 已有 Companion，代码在 `apps/desktop` |
+| **Mobile** | 移动工作入口与设备协同 | P1 规划，与 Device/Sync 一并建设 |
 
-## 6. 当前可用能力（Alpha）
+Cloud Web 始终是身份、授权、审计与配置的权威端。Desktop 与 Mobile 不复制租户治理真相。
 
-### LoopForge 编排
+## 3. 架构总览
 
-入口：`/orchestration/loopforge`
-
-- 工作台：Main Bot → 军团战役；
-- SOP：模板/定义/节点预览/画布设计器（拖拽/连线/版本对比/回滚）；
-- 角色：Role 注册表（Prompt/模型/执行器/Skills/MCP/Rules/交付物/门禁）；
-- 军团/需求/审批/能力/评测/治理。
-
-### 能力中心
-
-- 模型中心、MCP 中心、Skill/Prompt、Agent 模板、凭证中心。
-
-### 双 Harness
-
-| Harness | 定位 |
-| --- | --- |
-| 云端 OpenCode Harness | 云端工作区、沙箱、opencode、MCP |
-| 桌面 OpenDream Code | 本地文件/终端/Git、opencode、模型/MCP 同步 |
-
-## 7. 业务飞轮
+下列分层描述代码与运行职责，不是用户导航，也不是“平面即产品入口”。
 
 ```text
-业务目标 → 流程识别角色数字人 → 编成小队/军团
-→ AgentCore 执行 / AgentLoop 质量闭环 / 人工门禁
-→ 交付物 + 成本 → 指挥中心复盘
-→ 角色/SOP/Skill 沉淀 → 更多业务复用
+┌──────────────────────────────────────────────────────────────────────┐
+│ 接入层    Console / API / Gateway                                     │
+│           用户请求、API 门面、路由与边缘鉴权                            │
+├──────────────────────────────────────────────────────────────────────┤
+│ 控制面    control-plane                                               │
+│           认证、租户、配额、审计、能力目录、策略与授权                  │
+├──────────────────────────────────────────────────────────────────────┤
+│ 能力中心  skill / mcp / prompt / app / eval / experiment / memory     │
+│           可发布、可评测、可授权、可审计的能力资产                      │
+├──────────────────────────────────────────────────────────────────────┤
+│ 执行面    workspace runtime / harness / agent-workforce               │
+│           隔离工作区、工具循环、任务执行与员工运行                      │
+├──────────────────────────────────────────────────────────────────────┤
+│ 编排面    workflow-engine / LoopForge                                 │
+│           持久化流程、事件、定时、人工节点与补偿                        │
+├──────────────────────────────────────────────────────────────────────┤
+│ 质量面    AgentLoop                                                   │
+│           Trace、评测、实验、回放、质量与发布门禁                        │
+├──────────────────────────────────────────────────────────────────────┤
+│ 基础设施  PostgreSQL / Redis / NATS / S3 / KMS / Observability         │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-## 8. 快速开始（Docker）
+- 控制面是身份、租户和治理策略的事实源；执行面不自行扩大授权。
+- 能力中心负责内容与生命周期，控制面保存授权与策略真相。
+- P0 已有部分服务和注册壳并存；具体可用性以核心对象状态表为准。
 
-```bash
-cd deploy/local
-cp .env.example .env
-docker compose up -d --build
-docker compose ps
-```
+## 4. 多租户与安全边界
 
-| 入口 | 地址 |
+| 边界 | 约定 |
 | --- | --- |
-| 企业门户 | http://localhost:3000/ |
-| 控制台 | http://localhost:3000/workspaces |
-| **LoopForge 编排** | **http://localhost:3000/orchestration/loopforge** |
-| 工作流中心 | http://localhost:3000/workflows |
-| 控制面 | http://localhost:4000/healthz |
-| **AgentCore Runtime** | `http://localhost:4110/healthz` |
-| **OpenCode Harness** | `http://localhost:4111/healthz` |
-| **AgentLoop** | `http://localhost:4112/healthz` |
-| **Command Center** | `http://localhost:4113/healthz` |
-| Postgres（可选） | `localhost:55432` |
+| **Tenant** | `org_id` 即 Tenant，沿用 `orgs.id`，不引入第二套 `tenant_id` 命名 |
+| **数据库隔离** | PostgreSQL + `ENABLE`/`FORCE ROW LEVEL SECURITY`；请求角色无 `BYPASSRLS`，平台角色仅用于迁移与受控后台任务 |
+| **Team** | Team 是授权域，不是第二层 RLS 边界；使用 ACL + `(team_id, org_id)` 复合外键防止跨租户引用 |
+| **租户角色** | `org_admin`、`team_admin`、`builder`、`operator`、`viewer`、`auditor` 六种角色 |
+| **资源授权** | 角色权限之外，使用 Capability/CapabilityGrant 等资源级 ACL 表达具体可查看、可使用、可运行的对象 |
+| **工作区权益** | `WorkspaceEntitlement` 约束工作区创建与启动；权益撤销后保留历史，但不再允许启动或新建个人工作区 |
+| **审计与成本** | 审计、用量、配额和团队/租户成本归属由控制面记录；审计写入走 append-only 路径 |
 
-## 9. 本地开发
+P0 安全基线还包括：
+
+- 会话保存在服务端；客户端不持有可扩权的租户上下文。
+- 生产环境拒绝内置默认 secret，`MODEL_SECRET_KEY` 必须显式注入且至少 32 字符。
+- memory 用户门面只信任 session，不接受客户端自报的租户身份头。
+- 应用仓储显式按 `org_id` 查询，RLS 作为兜底防线，而不是唯一防线。
+- 跨租户与越权访问返回不泄露资源存在性的错误，并记录审计。
+
+## 5. 核心对象与阶段状态
+
+状态口径：
+
+- **P0 真实**：已有真实数据模型、API/服务路径和可验证运行逻辑。
+- **P0 壳**：只有注册入口、页面骨架或真实空态，不代表业务闭环已完成。
+- **P1 规划**：尚未交付，只进入路线图，不在 P0 中承诺。
+
+| 对象 | 事实源 | 状态 |
+| --- | --- | --- |
+| 身份 / 组织 / Team / Session / SCIM | `apps/control-plane` + PostgreSQL 身份表 | **P0 真实** |
+| 模型中心 | provider/model/model policy 表 + 控制面模型策略解析 | **P0 真实** |
+| 能力目录与授权 | `capabilities` / `capability_versions` / `capability_grants` | **P0 真实** |
+| 工作区与工作区权益 | `workspaces` / `workspace_entitlements` + 工作区运行链路 | **P0 真实** |
+| 审计 / 用量 / 配额 / 成本归属 | 控制面 PostgreSQL 与治理服务 | **P0 真实** |
+| RLS / CI / 部署门禁 | 数据库漂移门禁、CI、Helm/部署配置校验 | **P0 真实** |
+| App Center | `/work/apps` + `services/app-center` | **P0 壳 / 真实空态** |
+| 数字员工 | 注册入口与空态页面 | **P0 壳 / 真实空态** |
+| 数字军团 | 注册入口与空态页面 | **P0 壳 / 真实空态** |
+| MCP Connection / Tool | 注册入口与空态页面 | **P0 壳 / 真实空态** |
+| FileSpace | 注册入口与空态页面 | **P0 壳 / 真实空态** |
+| App Deployment / Runtime | 注册入口与空态页面 | **P0 壳 / 真实空态** |
+| Knowledge | 待实现 | **P1 规划** |
+| Agent / Employee | 待实现 | **P1 规划** |
+| Workflow | 待实现 | **P1 规划** |
+| App Release / Deployment（shared/dedicated Pod） | 待实现 | **P1 规划** |
+| FileSpace / CloudFile | 待实现 | **P1 规划** |
+| Device / Sync | 待实现 | **P1 规划** |
+| Legion 首场景 | 待实现 | **P1 规划** |
+
+P0 壳只表示对象可以注册、页面可以进入并展示真实空态；不表示可以创建数字员工、运行数字军团、接入 MCP 工具、存储文件或部署应用。
+
+## 6. 双模部署
+
+同一份代码、同一个 Helm Chart `deploy/helm/opendream-cloud`，通过两套 values profile 交付：
+
+| 模式 | 默认用途 | 边界 |
+| --- | --- | --- |
+| **shared** | 标准云服务，默认逻辑多租户 | 单实例承载多个 `org_id`，依赖 PostgreSQL FORCE RLS、控制面授权与会话隔离 |
+| **dedicated** | 大客户独立实例 | 独立 Helm release 与租户边界；可按合同独立数据库、对象存储、密钥和网络资源 |
+
+shared 与 dedicated 不维护代码分支，也不维护两份领域模型。差异只进入部署 values、容量、密钥和基础设施参数。双模部署是交付模型，不等于当前已经达到生产级运维标准。
+
+## 7. 快速开始
+
+本机要求：
+
+- Bun `1.4+`
+- Node `22+`
+- Docker Compose v2
+
+从仓库根目录启动本地栈：
 
 ```bash
+bun --version
+node --version
 bun install
-bun run --cwd apps/control-plane start
-bun run --cwd apps/console dev
-bun run lint
-bun run test
+docker compose -f deploy/local/docker-compose.yml up -d --build
+docker compose -f deploy/local/docker-compose.yml ps
+curl http://localhost:4000/healthz
 ```
 
-## 10. 目录结构
+本地入口：
+
+| 入口 | 地址 | 说明 |
+| --- | --- | --- |
+| Cloud Web 控制台 | `http://localhost:3000` | 本地使用 dev-login，任意邮箱仅用于开发 |
+| control-plane API | `http://localhost:4000` | `/healthz`、`/api/v1/*` |
+| 工作区网关 | `http://localhost:8080` | 本地 `w-<id>.localhost:8080` |
+| PostgreSQL | `localhost:55432` | 本地开发数据库 |
+
+本地 compose 内包含仅用于开发的默认 secret，禁止用于 staging 或生产。完整说明见 [本地部署文档](docs/05-delivery/LOCAL-DEPLOYMENT.md) 与 [deploy/local/README.md](deploy/local/README.md)。
+
+## 8. 仓库结构
 
 ```text
-apps/console / apps/desktop / apps/control-plane
-services/workflow-engine / agent-workforce / mcp-hub / skill-center
-services/eval-center / experiment-center / app-center / memory-service
-packages/shared / packages/schema
-deploy/local / deploy/gateway
-docs / scripts / tests
+apps/console              Cloud Web 控制台
+apps/control-plane        控制面 API、身份、租户、授权、配额、审计
+apps/desktop              Desktop Companion
+services/*                能力、执行、编排、质量与基础设施服务
+packages/shared           共享运行时与权限定义
+packages/schema           协议与数据 schema
+packages/contracts        跨服务契约
+deploy/local              本地 Docker Compose
+deploy/helm               同 Chart 的 shared/dedicated 部署基线
+deploy/gateway            API/工作区网关配置
+docs/02-architecture      架构、数据模型、OpenAPI、安全与 ADR
+docs/05-delivery         部署、测试、验收与运维
+scripts/*                 dev、构建、验证与门禁脚本
+tests/*                   跨模块与租户隔离测试
 ```
 
-## 11. 文档地图
+`services/*` 中存在 P0 真实服务、注册壳和 P1 预留目录。目录存在或容器可启动，不自动等于对应产品对象已完成。
 
-- [AI Native OS 总纲](docs/00-program/AI-NATIVE-OS.md)
-- [架构研究合并与审视](docs/02-architecture/research/SYNTHESIS.md)
-- [平面契约 v1](docs/02-architecture/PLANE-CONTRACT.md)
-- [P1-1 文件级迁移矩阵](docs/02-architecture/MIGRATION-MATRIX.md)
-- [M2 AgentCore Runtime](docs/02-architecture/M2-AGENTCORE.md)
-- [M2b Legacy Run 迁移](docs/02-architecture/M2B-MIGRATION.md)
-- [M3 OpenCode Harness](docs/02-architecture/M3-HARNESS.md)
-- [M4 Orchestration 迁移](docs/02-architecture/M4-ORCHESTRATION.md)
-- [M5 AgentLoop](docs/02-architecture/M5-AGENTLOOP.md)
-- [M6 Command Center](docs/02-architecture/M6-COMMAND-CENTER.md)
-- [M7 旧路由下线](docs/02-architecture/M7-DEPRECATION.md)
-- [ADR-018 平面模型](docs/02-architecture/adr/ADR-018-ai-native-planes.md)
-- [独立架构评审](docs/04-reviews/AI-NATIVE-ARCH-REVIEW.md) · [闭环记录](docs/04-reviews/AI-NATIVE-ARCH-REVIEW-RESOLUTION.md)
-- [AgentCore/AgentLoop 研究](docs/02-architecture/research/AGENTCORE-AGENTLOOP.md)
-- [OpenCode/LoopForge 研究](docs/02-architecture/research/OPENCODE-LOOPFORGE.md)
-- [企业指挥中心研究](docs/02-architecture/research/ENTERPRISE-COMMAND.md)
-- [SP/BP](docs/00-program/SP-BP.md)
-- [5 看 3 定 / SWOT](docs/01-research/OPPORTUNITY-5-3-SWOT.md)
-- [价值分析](docs/01-research/VALUE-ANALYSIS.md)
-- [用户旅程](docs/01-research/USER-JOURNEY.md)
-- [产品定位](docs/01-research/PRODUCT-POSITIONING.md)
-- [产品定义](docs/01-research/PRODUCT-DEFINITION.md)
-- [产品设计](docs/03-design/PRODUCT-DESIGN.md) · [UX](docs/03-design/UX-DESIGN.md)
-- [ARCH-V5](docs/02-architecture/ARCH-V5.md) · [LoopForge 整合](docs/02-architecture/LOOPFORGE-INTEGRATION.md)
-- [测试方案](docs/04-reviews/TEST-PLAN.md) · [重构方案](docs/04-reviews/REFACTOR-PLAN.md)
-- [全部文档](docs/README.md)
+## 9. 里程碑与路线
 
-## 12. 质量与门禁
+已合入：
 
-- `bun run test` / `tests/e2e` / `bun run check:license` / CI
+| 里程碑 | 结果 |
+| --- | --- |
+| **M1** | 控制面 PostgreSQL、FORCE RLS、Team 与能力目录基础建模 |
+| **M2** | 企业身份与授权、组织/Team、Session、SCIM、六角色 |
+| **M2.5** | Console 契约、Team ACL 与成本归属 |
+| **M3** | 能力目录、CapabilityGrant、模型策略与用量归属 |
+| **M4a** | WorkspaceEntitlement 与工作区创建/启动门禁 |
 
-## 13. 开源许可
+规划中：
 
-- 自研代码 Apache-2.0，作者 suhong；
-- 第三方组件保留各自许可证；
-- 上游 OpenCode MIT；
-- 本项目不是 OpenCode 官方发行版，也不是 LoopForge 官方项目。
+| 里程碑 | 状态 |
+| --- | --- |
+| **M4b1** | 规划 |
+| **M4b2** | 规划 |
+| **M4c** | 规划 |
+| **M4d** | 规划 |
+| **M5** | 规划 |
+| **M6** | 规划 |
+| **M7** | 规划 |
 
-## 14. 参与贡献
+P1 首个业务闭环目标为企业知识运营数字军团；P2/P3 再扩展行业与规模场景。未合入的里程碑不以“已完成”口吻出现在产品介绍中，具体验收范围以对应 milestone 与 ADR 为准。
 
-见 CONTRIBUTING / CODE_OF_CONDUCT / SECURITY。
+## 10. 文档索引
+
+| 主题 | 文档 |
+| --- | --- |
+| 总体架构与关键数据流 | [docs/02-architecture/ARCHITECTURE.md](docs/02-architecture/ARCHITECTURE.md) |
+| 数据模型、租户键与 RLS | [docs/02-architecture/DATA-MODEL.md](docs/02-architecture/DATA-MODEL.md) |
+| API 契约 | [docs/02-architecture/openapi.yaml](docs/02-architecture/openapi.yaml) |
+| 安全模型 | [docs/02-architecture/SECURITY.md](docs/02-architecture/SECURITY.md) |
+| 架构决策记录 | [docs/02-architecture/adr/README.md](docs/02-architecture/adr/README.md) |
+| P0 已知缺口 | [apps/control-plane/KNOWN_GAPS.md](apps/control-plane/KNOWN_GAPS.md) |
+| 本地部署与端口 | [docs/05-delivery/LOCAL-DEPLOYMENT.md](docs/05-delivery/LOCAL-DEPLOYMENT.md) |
+| 测试与验收 | [docs/05-delivery/TEST-PLAN.md](docs/05-delivery/TEST-PLAN.md) · [docs/05-delivery/ACCEPTANCE.md](docs/05-delivery/ACCEPTANCE.md) |
+| 产品与信息架构 | [docs/PRODUCT-GUIDE.md](docs/PRODUCT-GUIDE.md) · [docs/03-design/IA.md](docs/03-design/IA.md) |
+| 全部文档 | [docs/README.md](docs/README.md) |
+
+## 11. 安全、许可证与贡献
+
+- 自研代码使用 [Apache-2.0](LICENSE)，第三方组件保留各自许可证；不改动 `LICENSE` 与 `NOTICE` 的既有授权声明。
+- 安全漏洞与披露流程见 [SECURITY.md](SECURITY.md)。
+- 贡献规范见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+- 文档与产品坚持阶段诚实原则：P0 壳标为空态壳，P1 能力标为规划，不伪造运行结果、可用能力或生产就绪度。
+- OpenDream Cloud 不是 opencode 官方产品；LoopForge 为独立实现，与 Tencent/LoopForge 无隶属关系。
