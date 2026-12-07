@@ -64,8 +64,11 @@ export interface TicketClaims {
   iss: string;
   aud: string;
   sub: string;
-  tenant: string;
-  ws: string;
+  tenant?: string;
+  org?: string;
+  user?: string;
+  ws?: string;
+  deployment_id?: string;
   jti: string;
   iat: number;
   exp: number;

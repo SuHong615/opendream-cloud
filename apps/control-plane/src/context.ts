@@ -5,6 +5,7 @@ import type { DatabaseHandle } from "./db/client";
 import type { DatabasePort } from "./db/port";
 import type { Env } from "./env";
 import type { Provisioner } from "./provisioner/types";
+import type { DeploymentRunner } from "./deployment/runner";
 
 export interface AppContext {
   env: Env;
@@ -22,5 +23,6 @@ export interface AppContext {
   /** Lazily opened BYPASSRLS port for cross-tenant background discovery. */
   platformDbPort?: DatabasePort;
   provisioner: Provisioner;
+  deploymentRunner: DeploymentRunner;
   version: string;
 }

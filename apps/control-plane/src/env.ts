@@ -115,6 +115,8 @@ const envSchema = z.object({
   SEED_DEV: booleanish.default(true),
   // 本地演示可关闭旧版 LiteLLM 占位供应商，只保留企业 Mock provider
   SEED_LEGACY_LITELLM: booleanish.default(true),
+  /** M4b2a execution boundary. Mock is accepted only in test/development. */
+  DEPLOYMENT_RUNNER: z.enum(["mock", "k8s"]).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -138,6 +140,9 @@ export function loadEnv(input: NodeJS.ProcessEnv = process.env): Env {
   }
   if (parsed.data.NODE_ENV === "production" && parsed.data.OIDC_MOCK) {
     throw new Error("OIDC_MOCK must be disabled in production");
+  }
+  if (parsed.data.NODE_ENV === "production" && parsed.data.DEPLOYMENT_RUNNER === "mock") {
+    throw new Error("DEPLOYMENT_RUNNER=mock is forbidden in production");
   }
   if (parsed.data.NODE_ENV === "production") {
     const defaultSecretNames = (Object.keys(DEV_DEFAULT_SECRETS) as Array<keyof typeof DEV_DEFAULT_SECRETS>).filter(

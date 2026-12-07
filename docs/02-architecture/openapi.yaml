@@ -2114,142 +2114,385 @@ paths:
           $ref: '#/components/responses/Conflict'
   /api/v1/apps:
     get:
-      tags:
-      - apps
+      tags: [apps]
       operationId: listApps
-      summary: 应用列表
+      summary: List applications visible to the current principal
       parameters:
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
-      - name: state
-        in: query
-        schema:
-          $ref: '#/components/schemas/AppState'
-      - name: slug
-        in: query
-        schema:
-          type: string
+      - {name: scope, in: query, schema: {type: string, enum: [work, studio], default: studio}}
+      - {name: q, in: query, schema: {type: string, maxLength: 120}}
+      - {name: status, in: query, schema: {$ref: '#/components/schemas/ManagedApplicationStatus'}}
       responses:
         '200':
-          description: 应用分页
+          description: Application page filtered by principal visibility
           content:
             application/json:
               schema:
                 type: object
-                required:
-                - items
+                required: [items]
                 properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/App'
-                  next_cursor:
-                    type:
-                    - string
-                    - 'null'
+                  items: {type: array, items: {$ref: '#/components/schemas/ManagedApplication'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
     post:
-      tags:
-      - apps
+      tags: [apps]
       operationId: createApp
-      summary: 从工作区创建应用（不触发构建）
-      parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+      summary: Create a managed application in a team
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/CreateAppRequest'
+            schema: {$ref: '#/components/schemas/CreateManagedApplicationRequest'}
       responses:
         '201':
-          description: 已创建
+          description: Application created
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/App'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '409':
-          $ref: '#/components/responses/Conflict'
+              schema: {$ref: '#/components/schemas/ManagedApplication'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/apps/{appId}:
     parameters:
     - $ref: '#/components/parameters/AppId'
     get:
-      tags:
-      - apps
+      tags: [apps]
       operationId: getApp
-      summary: 应用详情
+      summary: Get a managed application
       responses:
         '200':
-          description: 应用
+          description: Application
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/App'
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: {$ref: '#/components/schemas/ManagedApplication'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
     patch:
-      tags:
-      - apps
+      tags: [apps]
       operationId: updateApp
-      summary: 更新应用元数据/自定义域名
+      summary: Update application metadata or advance its lifecycle
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateAppRequest'
+            schema: {$ref: '#/components/schemas/UpdateManagedApplicationRequest'}
       responses:
         '200':
-          description: 已更新
+          description: Application updated
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/App'
+              schema: {$ref: '#/components/schemas/ManagedApplication'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
-      tags:
-      - apps
+      tags: [apps]
       operationId: deleteApp
-      summary: 删除应用（部署与路由回收；镜像保留 90 天）
+      summary: Legacy App Center deletion facade
       responses:
-        '202':
-          description: 删除中
-        '409':
-          $ref: '#/components/responses/Conflict'
+        '202': {description: Deletion accepted}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/apps/{appId}/deployments:
     parameters:
     - $ref: '#/components/parameters/AppId'
     get:
-      tags:
-      - apps
+      tags: [apps]
       operationId: listAppDeployments
-      summary: 部署历史
+      summary: Legacy App Center deployment history
       parameters:
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: 部署分页
+          description: Legacy deployment page
           content:
             application/json:
               schema:
                 type: object
-                required:
-                - items
+                required: [items]
                 properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/AppDeployment'
-                  next_cursor:
-                    type:
-                    - string
-                    - 'null'
+                  items: {type: array, items: {$ref: '#/components/schemas/AppDeployment'}}
+                  next_cursor: {type: [string, 'null']}
     post:
-      tags:
-      - apps
+      tags: [deployments]
       operationId: createAppDeployment
-      summary: 触发构建并部署（BuildKit → ACR → 1C2G）
+      summary: Create a deployment from a published immutable release
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateManagedDeploymentRequest'}
+      responses:
+        '201':
+          description: Deployment created and execution requested
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+  /api/v1/apps/{appId}/releases:
+    parameters:
+    - $ref: '#/components/parameters/AppId'
+    get:
+      tags: [releases]
+      operationId: listAppReleases
+      summary: List immutable application releases
+      responses:
+        '200':
+          description: Release page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ManagedRelease'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [releases]
+      operationId: createAppRelease
+      summary: Create a draft release and allocate the next version
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateManagedReleaseRequest'}
+      responses:
+        '201':
+          description: Draft release created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedRelease'}
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedRelease'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/apps/{appId}/releases/{releaseId}/publish:
+    parameters:
+    - $ref: '#/components/parameters/AppId'
+    - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [releases]
+      operationId: publishAppRelease
+      summary: Publish a draft release and freeze its content
+      responses:
+        '200':
+          description: Published release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedRelease'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/apps/{appId}/releases/{releaseId}/deprecate:
+    parameters:
+    - $ref: '#/components/parameters/AppId'
+    - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [releases]
+      operationId: deprecateAppRelease
+      summary: Deprecate a published release without changing its content
+      responses:
+        '200':
+          description: Deprecated release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedRelease'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/releases/{releaseId}/deprecate:
+    parameters:
+    - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [releases]
+      operationId: deprecateRelease
+      summary: Deprecate an application release by release id
+      responses:
+        '200':
+          description: Deprecated release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedRelease'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/runtime-profiles:
+    get:
+      tags: [deployments]
+      operationId: listRuntimeProfiles
+      summary: List platform and tenant runtime profiles
+      parameters:
+      - {name: mode, in: query, schema: {type: string, enum: [shared, dedicated]}}
+      - {name: status, in: query, schema: {type: string, enum: [active, inactive]}}
+      - {name: q, in: query, schema: {type: string, maxLength: 120}}
+      responses:
+        '200':
+          description: Runtime profile page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/RuntimeProfile'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [deployments]
+      operationId: createRuntimeProfile
+      summary: Create a tenant runtime profile without inline secrets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRuntimeProfileRequest'}
+      responses:
+        '201':
+          description: Runtime profile created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeProfile'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/runtime-profiles/{profileId}:
+    parameters:
+    - {name: profileId, in: path, required: true, schema: {type: string, format: uuid}}
+    patch:
+      tags: [deployments]
+      operationId: updateRuntimeProfile
+      summary: Update a tenant runtime profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateRuntimeProfileRequest'}
+      responses:
+        '200':
+          description: Runtime profile updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeProfile'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/deployments:
+    get:
+      tags: [deployments]
+      operationId: listDeployments
+      summary: List deployments visible to the current principal
+      parameters:
+      - {name: status, in: query, schema: {$ref: '#/components/schemas/DeploymentStatus'}}
+      - {name: app_id, in: query, schema: {type: string, format: uuid}}
+      - {name: team_id, in: query, schema: {type: string, format: uuid}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Deployment page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ManagedDeployment'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/deployments/{deploymentId}:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [deployments]
+      operationId: getDeployment
+      summary: Get deployment control-plane state
+      responses:
+        '200':
+          description: Deployment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/deployments/{deploymentId}/events:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [deployments]
+      operationId: listDeploymentEvents
+      summary: List deployment state transitions and audit context
+      parameters:
+      - {name: cursor, in: query, schema: {type: string, pattern: '^\d+$'}}
+      - {name: after_seq, in: query, schema: {type: integer, minimum: 0}}
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Deployment event page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/DeploymentEvent'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/deployments/{deploymentId}/stop:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [deployments]
+      operationId: stopDeployment
+      summary: Stop a running deployment; repeating a stopped result is idempotent
+      responses:
+        '200':
+          description: Stopped deployment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/deployments/{deploymentId}/rollback:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [deployments]
+      operationId: rollbackDeployment
+      summary: Create a new deployment from an older published release
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2257,20 +2500,189 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CreateAppDeploymentRequest'
+              type: object
+              required: [release_id]
+              properties:
+                release_id: {type: string, format: uuid}
+                runtime_profile_id: {type: string, format: uuid}
       responses:
-        '202':
-          description: 已进入构建队列
+        '201':
+          description: Rollback deployment created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+  /api/v1/deployments/{deploymentId}/delete:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [deployments]
+      operationId: deleteDeployment
+      summary: Delete a stopped or failed deployment after explicit confirmation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm, confirm_deployment_id]
+              properties:
+                confirm: {type: boolean, const: true}
+                confirm_deployment_id: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Deleted deployment; repeating deletion is idempotent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedDeployment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/deployments/{deploymentId}/access-ticket:
+    parameters:
+    - {name: deploymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [deployments]
+      operationId: issueDeploymentAccessTicket
+      summary: Issue a short-lived ticket bound to deployment, org and user
+      responses:
+        '200':
+          description: Access ticket
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentAccessTicket'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/app-entitlements:
+    get:
+      tags: [applications]
+      operationId: listAppEntitlements
+      summary: List app entitlements visible to the current principal
+      parameters:
+      - {name: state, in: query, schema: {$ref: '#/components/schemas/AppEntitlementState'}}
+      - {name: team_id, in: query, schema: {type: string, format: uuid}}
+      - {name: app_id, in: query, schema: {type: string, format: uuid}}
+      - {name: user_id, in: query, schema: {type: string, format: uuid}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: App entitlement page
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AppDeployment'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AppEntitlement'}}
+                  next_cursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [applications]
+      operationId: createAppEntitlement
+      summary: Apply for a dedicated deployment entitlement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateAppEntitlementRequest'}
+      responses:
+        '201':
+          description: Pending app entitlement
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppEntitlement'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/app-entitlements/{entitlementId}/approve:
+    parameters:
+    - {name: entitlementId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [applications]
+      operationId: approveAppEntitlement
+      summary: Approve a pending entitlement; applicants cannot self-approve
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppEntitlementDecisionRequest'}
+      responses:
+        '200':
+          description: Approved entitlement
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppEntitlement'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/app-entitlements/{entitlementId}/reject:
+    parameters:
+    - {name: entitlementId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [applications]
+      operationId: rejectAppEntitlement
+      summary: Reject a pending entitlement; applicants cannot self-reject
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppEntitlementDecisionRequest'}
+      responses:
+        '200':
+          description: Rejected entitlement
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppEntitlement'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/app-entitlements/{entitlementId}/revoke:
+    parameters:
+    - {name: entitlementId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [applications]
+      operationId: revokeAppEntitlement
+      summary: Revoke an approved entitlement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, maxLength: 500}
+      responses:
+        '200':
+          description: Revoked entitlement
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppEntitlement'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/apps/{appId}/deployments/{deploymentId}:
     parameters:
     - $ref: '#/components/parameters/AppId'
@@ -6212,7 +6624,7 @@ components:
       schema:
         type: string
         minLength: 8
-        maxLength: 128
+        maxLength: 200
   headers:
     RequestId:
       description: 请求追踪 ID（与 error.request_id 同值）
@@ -6265,6 +6677,15 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     Conflict:
       description: 状态冲突或唯一约束冲突（`code=conflict`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PreconditionFailed:
+      description: ??????????`code=precondition_failed`?
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -8113,6 +8534,215 @@ components:
               type: array
               items:
                 type: string
+    ManagedApplicationStatus:
+      type: string
+      enum: [draft, building, testing, released, live, suspended, retired]
+    ManagedApplication:
+      type: object
+      required: [id, org_id, team_id, name, slug, status, visibility, created_at, updated_at, allowed_next_status]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        name: {type: string}
+        slug: {type: string}
+        description: {type: [string, 'null']}
+        status: {$ref: '#/components/schemas/ManagedApplicationStatus'}
+        visibility: {type: string, enum: [private, team, org]}
+        owner_user_id: {type: [string, 'null'], format: uuid}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        allowed_next_status:
+          oneOf:
+          - {$ref: '#/components/schemas/ManagedApplicationStatus'}
+          - {type: 'null'}
+    CreateManagedApplicationRequest:
+      type: object
+      required: [team_id, name]
+      properties:
+        team_id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 120}
+        slug: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'}
+        description: {type: [string, 'null'], maxLength: 2000}
+        visibility: {type: string, enum: [private, team, org], default: team}
+    UpdateManagedApplicationRequest:
+      type: object
+      minProperties: 1
+      properties:
+        team_id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, 'null'], maxLength: 2000}
+        visibility: {type: string, enum: [private, team, org]}
+        status: {$ref: '#/components/schemas/ManagedApplicationStatus'}
+    ManagedRelease:
+      type: object
+      required: [id, org_id, kind, resource_id, version, content_hash, manifest, status, created_at, updated_at, immutable]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        kind: {type: string, enum: [employee, application, workflow, legion]}
+        resource_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        content_hash: {type: string}
+        manifest: {type: object, additionalProperties: true}
+        status: {type: string, enum: [draft, building, testing, evaluated, published, deprecated]}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        deprecated_at: {type: [string, 'null'], format: date-time}
+        immutable: {type: boolean}
+    CreateManagedReleaseRequest:
+      type: object
+      required: [manifest]
+      properties:
+        manifest: {type: object, additionalProperties: true}
+        content_hash: {type: string, minLength: 16, maxLength: 128}
+    RuntimeProfile:
+      type: object
+      required: [id, org_id, name, mode, status, resource_spec, image, network_policy_template_ref, storage_spec, quota, security_context, platform_managed, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: [string, 'null'], format: uuid}
+        name: {type: string}
+        mode: {type: string, enum: [shared, dedicated]}
+        status: {type: string, enum: [active, inactive]}
+        resource_spec: {type: object, additionalProperties: true}
+        image: {type: string}
+        network_policy_template_ref: {type: string}
+        storage_spec: {type: object, additionalProperties: true}
+        quota: {type: object, additionalProperties: true}
+        security_context: {type: object, additionalProperties: true}
+        platform_managed: {type: boolean}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    CreateRuntimeProfileRequest:
+      type: object
+      required: [name, mode, resource_spec, image, network_policy_template_ref]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        mode: {type: string, enum: [shared, dedicated]}
+        status: {type: string, enum: [active, inactive], default: active}
+        resource_spec: {type: object, additionalProperties: true}
+        image: {type: string, minLength: 1, maxLength: 500}
+        network_policy_template_ref: {type: string, minLength: 1, maxLength: 200}
+        storage_spec: {type: object, additionalProperties: true}
+        quota: {type: object, additionalProperties: true}
+        security_context: {type: object, additionalProperties: true}
+    UpdateRuntimeProfileRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        mode: {type: string, enum: [shared, dedicated]}
+        status: {type: string, enum: [active, inactive]}
+        resource_spec: {type: object, additionalProperties: true}
+        image: {type: string, minLength: 1, maxLength: 500}
+        network_policy_template_ref: {type: string, minLength: 1, maxLength: 200}
+        storage_spec: {type: object, additionalProperties: true}
+        quota: {type: object, additionalProperties: true}
+        security_context: {type: object, additionalProperties: true}
+    DeploymentStatus:
+      type: string
+      enum: [queued, provisioning, deploying, running, degraded, stopped, failed, deleted]
+    ManagedDeployment:
+      type: object
+      required: [id, org_id, team_id, app_id, app_name, release_id, release_version, runtime_profile_id, runtime_profile_name, mode, status, quota, retention_policy, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        app_name: {type: string}
+        release_id: {type: string, format: uuid}
+        release_version: {type: integer, minimum: 1}
+        runtime_profile_id: {type: string, format: uuid}
+        runtime_profile_name: {type: string}
+        mode: {type: string, enum: [shared, dedicated]}
+        status: {$ref: '#/components/schemas/DeploymentStatus'}
+        url: {type: [string, 'null'], format: uri}
+        quota: {type: object, additionalProperties: true}
+        retention_policy: {type: object, additionalProperties: true}
+        failure_reason: {type: [string, 'null']}
+        created_by: {type: [string, 'null'], format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        deleted_at: {type: [string, 'null'], format: date-time}
+    CreateManagedDeploymentRequest:
+      type: object
+      required: [release_id, runtime_profile_id]
+      properties:
+        release_id: {type: string, format: uuid}
+        runtime_profile_id: {type: string, format: uuid}
+        mode: {type: string, enum: [shared, dedicated]}
+        quota: {type: object, additionalProperties: true}
+        retention_policy: {type: object, additionalProperties: true}
+    DeploymentEvent:
+      type: object
+      required: [id, deployment_id, seq, from_status, to_status, reason, actor_id, metadata, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        seq: {type: integer, minimum: 1}
+        from_status:
+          oneOf:
+          - {$ref: '#/components/schemas/DeploymentStatus'}
+          - {type: 'null'}
+        to_status: {$ref: '#/components/schemas/DeploymentStatus'}
+        reason: {type: [string, 'null']}
+        actor_id: {type: [string, 'null'], format: uuid}
+        metadata: {type: object, additionalProperties: true}
+        created_at: {type: string, format: date-time}
+    DeploymentAccessTicket:
+      type: object
+      required: [deployment_id, url, access_ticket, token, expires_at, expires_in]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        url: {type: [string, 'null'], format: uri}
+        access_ticket: {type: string}
+        token: {type: string}
+        expires_at: {type: string, format: date-time}
+        expires_in: {type: integer, minimum: 1}
+    AppEntitlementState:
+      type: string
+      enum: [pending, approved, rejected, revoked, expired]
+    AppEntitlement:
+      type: object
+      required: [id, org_id, user_id, team_id, team_name, app_id, app_name, state, requested_at, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        team_name: {type: string}
+        app_id: {type: string, format: uuid}
+        app_name: {type: string}
+        state: {$ref: '#/components/schemas/AppEntitlementState'}
+        support_reason: {type: [string, 'null']}
+        requested_at: {type: [string, 'null'], format: date-time}
+        decided_at: {type: [string, 'null'], format: date-time}
+        decided_by: {type: [string, 'null'], format: uuid}
+        revoked_at: {type: [string, 'null'], format: date-time}
+        revoke_reason: {type: [string, 'null']}
+        expires_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    CreateAppEntitlementRequest:
+      type: object
+      required: [app_id]
+      properties:
+        app_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        support_reason: {type: string, minLength: 1, maxLength: 1000}
+        expires_at:
+          oneOf:
+          - {type: integer, minimum: 1}
+          - {type: string, format: date-time}
+    AppEntitlementDecisionRequest:
+      type: object
+      properties:
+        reason: {type: string, maxLength: 500}
     AppState:
       type: string
       description: 应用级状态（部署/构建态在 AppDeployment/AppBuild，不混入 AppState）
