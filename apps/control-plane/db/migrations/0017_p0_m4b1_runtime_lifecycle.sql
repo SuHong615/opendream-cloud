@@ -1,4 +1,4 @@
--- 0016_p0_m4b1_runtime_lifecycle.sql — SQLite test parity for runtime quota and lifecycle.
+-- 0017_p0_m4b1_runtime_lifecycle.sql — SQLite test parity for runtime quota and lifecycle.
 ALTER TABLE workspaces ADD COLUMN snapshot_confirmed INTEGER NOT NULL DEFAULT 0;
 
 ALTER TABLE org_quotas ADD COLUMN vcpu INTEGER NOT NULL DEFAULT 12;
