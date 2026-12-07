@@ -122,3 +122,15 @@ func TestEnsureTenantNamespaceRejectsCrossTenantPrefixCollision(t *testing.T) {
 		t.Fatalf("expected prefix collision to be rejected for cross-tenant namespace reuse")
 	}
 }
+
+func TestEnsureTenantNamespaceRejectsUnlabeledNamespace(t *testing.T) {
+	ws := sampleWorkspace()
+	ws.Namespace = TenantNamespaceName(ws.Spec.Owner.OrgID)
+	unlabeled := DesiredTenantNamespace(ws.Spec.Owner.OrgID)
+	unlabeled.Labels = nil
+	r := newFakeReconciler(t, unlabeled)
+
+	if err := r.ensureTenantNamespace(context.Background(), ws); err == nil {
+		t.Fatalf("expected an unlabeled namespace to be rejected instead of adopted")
+	}
+}

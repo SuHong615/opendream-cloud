@@ -241,7 +241,7 @@ func (r *Reconciler) ensureTenantNamespace(ctx context.Context, ws *workspacev1a
 	if err != nil {
 		return err
 	}
-	if got := existing.Labels["opendream.cloud/org-id"]; got != "" && got != ws.Spec.Owner.OrgID {
+	if got := existing.Labels["opendream.cloud/org-id"]; got != ws.Spec.Owner.OrgID {
 		return fmt.Errorf("namespace %s is already owned by org %s; refusing prefix collision for %s", existing.Name, got, ws.Spec.Owner.OrgID)
 	}
 	if existing.Labels == nil {
