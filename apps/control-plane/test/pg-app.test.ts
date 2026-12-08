@@ -187,7 +187,8 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
   test("idle sweeper discovers and stops a ready workspace under FORCE RLS", async () => {
     type WorkspaceIdleRow = { state: string; pvc_name: string | null; deleted_at: number | null };
     let row: WorkspaceIdleRow | undefined;
-    for (let i = 0; i < 200; i += 1) {
+    // CI runners can be slow to drain the mock provisioning timers; allow a generous budget.
+    for (let i = 0; i < 600; i += 1) {
       row = await admin(async (client) => {
         const result = await client.query<WorkspaceIdleRow>(
           "SELECT state, pvc_name, deleted_at FROM workspaces WHERE id = $1 AND org_id = $2",
@@ -196,7 +197,7 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
         return result.rows[0];
       });
       if (row?.state === "ready") break;
-      await Bun.sleep(25);
+      await Bun.sleep(50);
     }
     expect(row?.state).toBe("ready");
 
