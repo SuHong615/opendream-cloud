@@ -311,11 +311,20 @@ describe("P0-M4b2a application and release control plane", () => {
     const published = await app.inject({
       method: "POST",
       url: `/api/v1/apps/${application.id}/releases/${release.id}/publish`,
-      headers: headers(admin),
+      headers: { ...headers(admin), "x-request-id": "m4b2a-release-publish" },
       payload: {},
     });
     expect(published.statusCode).toBe(200);
-    expect((published.json() as { status: string }).status).toBe("published");
+    const publishedBody = published.json() as { status: string; request_id: string; audit_id: string };
+    expect(publishedBody.status).toBe("published");
+    expect(publishedBody.request_id).toBe("m4b2a-release-publish");
+    const publishAudit = harness.ctx.sqlite
+      .query<{ id: string; request_id: string }, [string, string]>(
+        "SELECT id, request_id FROM audit_logs WHERE action = ? AND resource_id = ?",
+      )
+      .get("app.release.published", release.id);
+    expect(publishAudit?.id).toBe(publishedBody.audit_id);
+    expect(publishAudit?.request_id).toBe(publishedBody.request_id);
     const publishedReplay = await app.inject({
       method: "POST",
       url: `/api/v1/apps/${application.id}/releases/${release.id}/publish`,
@@ -351,6 +360,10 @@ describe("P0-M4b2a application and release control plane", () => {
     });
     expect(deprecatedReplay.statusCode).toBe(200);
     expect((deprecatedReplay.json() as { status: string }).status).toBe("deprecated");
+
+    const deprecatedDeployment = await deploy(admin, application.id, release.id, SHARED_PROFILE);
+    expect(deprecatedDeployment.statusCode).toBe(412);
+    expect((deprecatedDeployment.json() as ErrorBody).error.reason).toBe("release_not_published");
 
     const outbox = harness.ctx.sqlite
       .query<{ topic: string }, [string, string]>("SELECT topic FROM outbox_events WHERE topic = ? AND payload LIKE ?")
@@ -1139,5 +1152,26 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       "app.entitlement.revoke",
     ]));
     expect(permissions.some((permission) => permission.startsWith("runtime."))).toBe(false);
+  });
+  test("M4B2A-HEADER ignores forged x-oc identity headers", async () => {
+    const admin = await devLogin(app, email("m4b2a-header-admin"));
+    const viewer = await inviteRole(admin, "viewer");
+    const me = await app.inject({
+      method: "GET",
+      url: "/api/v1/me",
+      headers: {
+        cookie: viewer.cookie,
+        "x-oc-org-id": admin.orgId,
+        "x-oc-user-id": admin.userId,
+        "x-oc-role": "org_admin",
+        "x-oc-roles": "org_admin",
+      },
+    });
+    expect(me.statusCode).toBe(200);
+    const body = me.json() as { user: { id: string }; active_role: string; permissions: string[] };
+    expect(body.user.id).toBe(viewer.userId);
+    expect(body.active_role).toBe("viewer");
+    expect(body.permissions).toContain("app.read");
+    expect(body.permissions).not.toContain("app.manage");
   });
 });
