@@ -103,7 +103,7 @@ SQLite/API 测试直接检查：
 
 ## 本地验证
 
-执行日期：2026-12-08。
+执行日期：2026-12-09。
 
 ```text
 bun test apps/control-plane/test/p1-task-run-artifact.test.ts
@@ -117,10 +117,10 @@ bun run lint
 bun run test
   156 pass, 3 skip, 0 fail, 856 expectations
 bun run test:all
-  346 pass, 36 skip, 0 fail（待最终提交前复核）
+  346 pass, 36 skip, 0 fail
 ```
 
-PG 用例在 GitHub CI 的 PostgreSQL 16 服务中执行。最终实现提交的 CI 结果将补充在本报告。
+PG 用例在 GitHub CI 的 PostgreSQL 16 服务中执行，CI 结果见下方“CI 与 PR 证据”。
 
 ## 与 v3.1 / 冻结基线的偏差与已知限制
 
@@ -133,9 +133,9 @@ PG 用例在 GitHub CI 的 PostgreSQL 16 服务中执行。最终实现提交的
 - `work.artifact.share` 已进入权限矩阵，但 P1 尚无独立分享 endpoint。
 - 未修改 M4b2a 的 Deployment/Release 契约；Task 只消费其现状状态和 Release 标识。
 
-## 待 CI 与 PR 回填
+## CI 与 PR 证据
 
-- 实现提交：待提交。
-- PR：待创建。
-- PostgreSQL CI：待运行。
-- 全量 CI：待运行。
+- 实现提交：`5498953`（测试清理修正）；功能实现提交：`83cb536`。
+- PR：https://github.com/SuHong615/opendream-cloud/pull/24
+- PostgreSQL CI：GitHub Actions run `48104877780` / job `147613789540` 成功；PG 用例已加入显式 PostgreSQL 步骤。
+- 全量 CI：GitHub Actions run `48104877780` 成功。
