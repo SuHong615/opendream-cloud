@@ -43,8 +43,6 @@ async function proxyApp(ctx: AppContext, request: FastifyRequest, reply: { code:
 export function registerAppRoutes(app: FastifyInstance, ctx: AppContext): void {
   const handler = async (request: FastifyRequest, reply: { code: (status: number) => { send: (body: unknown) => unknown } }) =>
     proxyApp(ctx, request, reply);
-  app.get("/api/v1/apps", handler);
-  app.post("/api/v1/apps", handler);
   app.get("/api/v1/apps/*", handler);
   app.post("/api/v1/apps/*", handler);
   app.patch("/api/v1/apps/*", handler);

@@ -84,6 +84,17 @@ export const ERROR_REASONS = [
   "ticket_reused",
   "tenant_context_missing",
   "entitlement_required",
+  "app_quota_exceeded",
+  "release_not_published",
+  "runtime_profile_inactive",
+  "deployment_not_found",
+  "deployment_state_conflict",
+  "app_entitlement_required",
+  "idempotency_key_required",
+  "invalid_state_transition",
+  "duplicate_release_content",
+  "application_not_deployable",
+  "retention_active",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 

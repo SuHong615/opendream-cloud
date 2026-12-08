@@ -29,6 +29,22 @@ function publisherPort(ctx: AppContext): DatabasePort {
   return getPlatformDatabasePort(ctx);
 }
 
+/** Inserts an outbox row on an already-open transaction. */
+export async function enqueueOutboxOn(
+  tx: DatabasePort,
+  topic: string,
+  payload: Record<string, unknown>,
+  orgId?: string | null,
+): Promise<string> {
+  const id = randomId();
+  const now = Date.now();
+  await tx.run(
+    "INSERT INTO outbox_events (id, org_id, topic, payload, status, attempts, available_at, created_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)",
+    [id, orgId ?? null, topic, JSON.stringify(payload), now, now],
+  );
+  return id;
+}
+
 /** Enqueue an outbox event in the caller's tenant-scoped business transaction. */
 export async function enqueueOutbox(ctx: AppContext, topic: string, payload: Record<string, unknown>, orgId?: string | null): Promise<string> {
   const id = randomId();

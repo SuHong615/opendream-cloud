@@ -53,7 +53,23 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/domains/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/orgs/{x}/members/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/orgs/{x}/scim-tokens/{x}"
   },
   {
     "method": "DELETE",
@@ -65,11 +81,31 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/teams/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/teams/{x}/members/{x}"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/workflows/{x}"
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/workspace-entitlements/{x}"
+  },
+  {
+    "method": "DELETE",
     "path": "/internal/mcp/servers/{x}/credentials"
+  },
+  {
+    "method": "DELETE",
+    "path": "/scim/v2/Groups/{x}"
+  },
+  {
+    "method": "DELETE",
+    "path": "/scim/v2/Users/{x}"
   },
   {
     "method": "DELETE",
@@ -86,6 +122,10 @@
   {
     "method": "GET",
     "path": "/api/v1/api-keys"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/app-entitlements"
   },
   {
     "method": "GET",
@@ -161,6 +201,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/apps/{x}/releases"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/apps/{x}/shares"
   },
   {
@@ -174,6 +218,18 @@
   {
     "method": "GET",
     "path": "/api/v1/auth/csrf"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/deployments"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/deployments/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/deployments/{x}/events"
   },
   {
     "method": "GET",
@@ -381,11 +437,31 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/orgs/{x}/domains"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/group-role-map"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/orgs/{x}/members"
   },
   {
     "method": "GET",
     "path": "/api/v1/orgs/{x}/quotas"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/orgs/{x}/scim-tokens"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/runtime-profiles"
   },
   {
     "method": "GET",
@@ -414,6 +490,14 @@
   {
     "method": "GET",
     "path": "/api/v1/skills/{x}/versions/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/teams"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/teams/{x}/members"
   },
   {
     "method": "GET",
@@ -477,6 +561,14 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/workspace-entitlements"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/workspace-entitlements/me"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/workspaces"
   },
   {
@@ -533,6 +625,26 @@
   },
   {
     "method": "GET",
+    "path": "/scim/v2/Groups"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Groups/{x}"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/ServiceProviderConfig"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Users"
+  },
+  {
+    "method": "GET",
+    "path": "/scim/v2/Users/{x}"
+  },
+  {
+    "method": "GET",
     "path": "/v1/memories"
   },
   {
@@ -585,11 +697,19 @@
   },
   {
     "method": "PATCH",
+    "path": "/api/v1/runtime-profiles/{x}"
+  },
+  {
+    "method": "PATCH",
     "path": "/api/v1/skill-installations/{x}"
   },
   {
     "method": "PATCH",
     "path": "/api/v1/skills/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/teams/{x}"
   },
   {
     "method": "PATCH",
@@ -601,11 +721,39 @@
   },
   {
     "method": "PATCH",
+    "path": "/api/v1/workspace-entitlements/{x}"
+  },
+  {
+    "method": "PATCH",
     "path": "/api/v1/workspaces/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/scim/v2/Groups/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/scim/v2/Users/{x}"
   },
   {
     "method": "POST",
     "path": "/api/v1/api-keys"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/app-entitlements"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/app-entitlements/{x}/approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/app-entitlements/{x}/reject"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/app-entitlements/{x}/revoke"
   },
   {
     "method": "POST",
@@ -681,6 +829,18 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/apps/{x}/releases"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/apps/{x}/releases/{x}/deprecate"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/apps/{x}/releases/{x}/publish"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/apps/{x}/rollback"
   },
   {
@@ -714,6 +874,26 @@
   {
     "method": "POST",
     "path": "/api/v1/auth/logout"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/orgs/{x}/switch"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/deployments/{x}/access-ticket"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/deployments/{x}/delete"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/deployments/{x}/rollback"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/deployments/{x}/stop"
   },
   {
     "method": "POST",
@@ -873,7 +1053,27 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/orgs/{x}/domains"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/domains/{x}/verify"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/orgs/{x}/members"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/scim-tokens"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/orgs/{x}/scim-tokens/{x}/rotate"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/runtime-profiles"
   },
   {
     "method": "POST",
@@ -906,6 +1106,14 @@
   {
     "method": "POST",
     "path": "/api/v1/skills/{x}/versions/{x}/yank"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/teams"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/teams/{x}/members"
   },
   {
     "method": "POST",
@@ -942,6 +1150,22 @@
   {
     "method": "POST",
     "path": "/api/v1/workflows/{x}/runs"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/reject"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/workspace-entitlements/{x}/revoke"
   },
   {
     "method": "POST",
@@ -1025,6 +1249,14 @@
   },
   {
     "method": "POST",
+    "path": "/scim/v2/Groups"
+  },
+  {
+    "method": "POST",
+    "path": "/scim/v2/Users"
+  },
+  {
+    "method": "POST",
     "path": "/v1/memories"
   },
   {
@@ -1065,174 +1297,18 @@
   },
   {
     "method": "PUT",
+    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/orgs/{x}/idp"
+  },
+  {
+    "method": "PUT",
     "path": "/api/v1/orgs/{x}/quotas"
   },
   {
     "method": "PUT",
     "path": "/internal/mcp/servers/{x}/tool-policy"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/auth/orgs/{x}/switch"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/orgs/{x}/domains"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/orgs/{x}/domains"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/orgs/{x}/domains/{x}/verify"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/orgs/{x}/domains/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/orgs/{x}/idp"
-  },
-  {
-    "method": "PUT",
-    "path": "/api/v1/orgs/{x}/idp"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/orgs/{x}/idp"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/orgs/{x}/scim-tokens"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/orgs/{x}/scim-tokens"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/orgs/{x}/scim-tokens/{x}/rotate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/orgs/{x}/scim-tokens/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/orgs/{x}/group-role-map"
-  },
-  {
-    "method": "PUT",
-    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/orgs/{x}/group-role-map/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/teams"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/teams"
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/v1/teams/{x}"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/teams/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/teams/{x}/members"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/teams/{x}/members"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/teams/{x}/members/{x}"
-  },
-  {
-    "method": "DELETE",
-    "path": "/api/v1/workspace-entitlements/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/workspace-entitlements"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/workspace-entitlements/me"
-  },
-  {
-    "method": "PATCH",
-    "path": "/api/v1/workspace-entitlements/{x}"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/workspace-entitlements"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/workspace-entitlements/{x}/approve"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/workspace-entitlements/{x}/reject"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/workspace-entitlements/{x}/revoke"
-  },
-  {
-    "method": "GET",
-    "path": "/scim/v2/ServiceProviderConfig"
-  },
-  {
-    "method": "GET",
-    "path": "/scim/v2/Users"
-  },
-  {
-    "method": "POST",
-    "path": "/scim/v2/Users"
-  },
-  {
-    "method": "GET",
-    "path": "/scim/v2/Users/{x}"
-  },
-  {
-    "method": "PATCH",
-    "path": "/scim/v2/Users/{x}"
-  },
-  {
-    "method": "DELETE",
-    "path": "/scim/v2/Users/{x}"
-  },
-  {
-    "method": "GET",
-    "path": "/scim/v2/Groups"
-  },
-  {
-    "method": "POST",
-    "path": "/scim/v2/Groups"
-  },
-  {
-    "method": "GET",
-    "path": "/scim/v2/Groups/{x}"
-  },
-  {
-    "method": "PATCH",
-    "path": "/scim/v2/Groups/{x}"
-  },
-  {
-    "method": "DELETE",
-    "path": "/scim/v2/Groups/{x}"
   }
 ]

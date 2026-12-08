@@ -12,9 +12,22 @@ let harness: TestHarness;
 let app: FastifyInstance;
 const openapiPath = new URL("../../../docs/02-architecture/openapi.yaml", import.meta.url);
 const openapiText = readFileSync(openapiPath, "utf8");
-const openapiPaths = new Set(
-  [...openapiText.matchAll(/^ {2}(\/[^:\n]+):\s*$/gm)].map((match) => match[1]!),
-);
+const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete"]);
+const openapiOperations = new Set<string>();
+{
+  let currentPath: string | null = null;
+  for (const line of openapiText.split(/\r?\n/u)) {
+    const pathMatch = line.match(/^ {2}(\/[^:]+):\s*$/u);
+    if (pathMatch) {
+      currentPath = pathMatch[1]!;
+      continue;
+    }
+    const methodMatch = line.match(/^ {4}([a-z]+):\s*$/u);
+    if (currentPath && methodMatch && HTTP_METHODS.has(methodMatch[1]!)) {
+      openapiOperations.add(`${methodMatch[1]!.toUpperCase()} ${normalizeRoutePath(currentPath)}`);
+    }
+  }
+}
 
 beforeAll(async () => {
   harness = await setupHarness();
@@ -29,13 +42,13 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/api/v1/auth/dev-login",
   "/healthz",
   "/readyz",
-  // G4 模型中心新增端点：先不强制进 openapi（见 KNOWN_GAPS P2）
+  // G4 model-center endpoints are tracked as KNOWN_GAPS P2 and are not yet forced into OpenAPI.
   "/api/v1/model-provider-presets",
   "/api/v1/model-providers/{providerId}/test",
   "/api/v1/model-providers/{providerId}/sync",
   "/api/v1/model-providers/{providerId}/activate",
   "/api/v1/model-config/preview",
-  // v3 MCP MVP 新端点：ADR/openapi 1.1 前 allowlist（见 MCP-GATEWAY.md §6/§10）
+  // v3 MCP MVP 鏂扮鐐癸細ADR/openapi 1.1 鍓?allowlist锛堣 MCP-GATEWAY.md 搂6/搂10锛?
   "/api/v1/mcp-servers/{serverId}/submit-review",
   "/api/v1/mcp-servers/{serverId}/deprecate",
   "/api/v1/mcp-servers/{serverId}/offline",
@@ -44,9 +57,9 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/api/v1/mcp-servers/{serverId}/tool-policy",
   "/api/v1/mcp-call-logs",
   "/api/v1/mcp-bindings/{bindingId}/ticket",
-  // v3 App Center 通配门面（具体路径由 openapi 覆盖，通配仅转发）
+  // v3 App Center 閫氶厤闂ㄩ潰锛堝叿浣撹矾寰勭敱 openapi 瑕嗙洊锛岄€氶厤浠呰浆鍙戯級
   "/api/v1/apps/*",
-  // v3 workflow / digital-human 门面
+  // v3 workflow / digital-human 闂ㄩ潰
   "/api/v1/workflows/*",
   "/api/v1/workflow-runs/*",
   "/api/v1/workflow-templates/*",
@@ -55,13 +68,13 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/api/v1/workflow-instances/*",
   "/api/v1/workflow-versions/*",
   "/api/v1/dh/*",
-  // v3 评测中心门面（eval-* 通配；evaluator 为 MVP extension）
+  // v3 璇勬祴涓績闂ㄩ潰锛坋val-* 閫氶厤锛沞valuator 涓?MVP extension锛?
   "/api/v1/eval-datasets/*",
   "/api/v1/eval-runs/*",
   "/api/v1/eval-evaluators/*",
   "/api/v1/workflow-service/health",
   "/api/v1/digital-human/health",
-  // M5 eval/observability/org（MVP extension；openapi 1.1 部分覆盖）
+  // M5 eval/observability/org锛圡VP extension锛沷penapi 1.1 閮ㄥ垎瑕嗙洊锛?
   "/api/v1/eval-datasets/*",
   "/api/v1/eval-runs/*",
   "/api/v1/eval-evaluators/*",
@@ -118,23 +131,68 @@ const OPERATIONAL_EXCEPTIONS = new Set([
   "/api/v1/workspace-entitlements/{id}/revoke",
 ]);
 
-function toOpenApiPath(path: string): string {
-  return path.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
+function normalizeRoutePath(path: string): string {
+  return path
+    .replace(/:([A-Za-z0-9_]+)/g, "{}")
+    .replace(/\{[^/{}]+\}/gu, "{}");
 }
 
-describe("契约", () => {
-  test("CONTRACT-01 已实现路由 ⊆ openapi（运维例外白名单）", () => {
-    expect(openapiPaths.size).toBeGreaterThan(70);
+function isOperationalException(path: string): boolean {
+  for (const exception of OPERATIONAL_EXCEPTIONS) {
+    if (exception.endsWith("/*")) {
+      if (path.startsWith(normalizeRoutePath(exception.slice(0, -1)))) return true;
+    } else if (path === normalizeRoutePath(exception)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function toOpenApiPath(path: string): string {
+  return normalizeRoutePath(path);
+}
+
+const M4B2A_OPERATIONS = [
+  "GET /api/v1/apps",
+  "POST /api/v1/apps",
+  "GET /api/v1/apps/{}",
+  "PATCH /api/v1/apps/{}",
+  "GET /api/v1/apps/{}/releases",
+  "POST /api/v1/apps/{}/releases",
+  "POST /api/v1/apps/{}/releases/{}/publish",
+  "POST /api/v1/apps/{}/releases/{}/deprecate",
+  "GET /api/v1/runtime-profiles",
+  "POST /api/v1/runtime-profiles",
+  "PATCH /api/v1/runtime-profiles/{}",
+  "POST /api/v1/apps/{}/deployments",
+  "GET /api/v1/deployments",
+  "GET /api/v1/deployments/{}",
+  "GET /api/v1/deployments/{}/events",
+  "POST /api/v1/deployments/{}/stop",
+  "POST /api/v1/deployments/{}/rollback",
+  "POST /api/v1/deployments/{}/delete",
+  "POST /api/v1/deployments/{}/access-ticket",
+  "GET /api/v1/app-entitlements",
+  "POST /api/v1/app-entitlements",
+  "POST /api/v1/app-entitlements/{}/approve",
+  "POST /api/v1/app-entitlements/{}/reject",
+  "POST /api/v1/app-entitlements/{}/revoke",
+] as const;
+
+describe("contract", () => {
+  test("CONTRACT-01 implemented method paths appear in OpenAPI", () => {
+    expect(openapiOperations.size).toBeGreaterThan(70);
     const missing: string[] = [];
     for (const route of REGISTERED_ROUTES) {
       const path = toOpenApiPath(route.path);
-      if (OPERATIONAL_EXCEPTIONS.has(path)) continue;
-      if (!openapiPaths.has(path)) missing.push(`${route.method} ${path}`);
+      const operation = `${route.method} ${path}`;
+      if (isOperationalException(path)) continue;
+      if (!openapiOperations.has(operation)) missing.push(operation);
     }
-    expect(missing).toEqual([]);
+    expect([...new Set(missing)]).toEqual([]);
   });
 
-  test("CONTRACT-02 错误响应统一两层模型（code 在 16 枚举）", async () => {
+  test("CONTRACT-02 error responses use the shared envelope", async () => {
     const response = await app.inject({ method: "GET", url: "/api/v1/workspaces" });
     expect(response.statusCode).toBe(401);
     const body = response.json() as { error: { code: string; message: string; request_id: string; reason?: string } };
@@ -143,7 +201,7 @@ describe("契约", () => {
     expect(body.error.request_id).toBeString();
   });
 
-  test("CONTRACT-03 分页参数默认与上限", async () => {
+  test("CONTRACT-03 pagination defaults and limits", async () => {
     const session = await devLogin(app, `contract-${crypto.randomUUID().slice(0, 6)}@example.com`);
     const response = await app.inject({
       method: "GET",
@@ -156,20 +214,26 @@ describe("契约", () => {
     expect(body.next_cursor === null || typeof body.next_cursor === "string").toBe(true);
   });
 
-  test("CONTRACT-04 关键路径存在（防止误删）", () => {
-    const paths = new Set(REGISTERED_ROUTES.map((route) => route.path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")));
+  test("CONTRACT-04 critical routes and all M4b2a methods exist", () => {
+    const registered = new Set(
+      REGISTERED_ROUTES.map((route) => `${route.method} ${toOpenApiPath(route.path)}`),
+    );
     for (const expected of [
-      "/api/v1/workspaces/me/ensure",
-      "/api/v1/workspaces/{workspaceId}/destroy",
-      "/api/v1/workspaces/{workspaceId}/access-ticket",
-      "/api/v1/model-policies/{policyId}/preview",
-      "/api/v1/health",
+      "POST /api/v1/workspaces/me/ensure",
+      "POST /api/v1/workspaces/{}/destroy",
+      "POST /api/v1/workspaces/{}/access-ticket",
+      "POST /api/v1/model-policies/{}/preview",
+      "GET /api/v1/health",
+      ...M4B2A_OPERATIONS,
     ]) {
-      expect(paths.has(expected)).toBe(true);
+      expect(registered.has(expected)).toBe(true);
+      if (expected !== "GET /api/v1/health") {
+        expect(openapiOperations.has(expected)).toBe(true);
+      }
     }
   });
 
-  test("CONTRACT-05 跨租户资源 404（不返回 403）", async () => {
+  test("CONTRACT-05 cross-tenant resources return 404", async () => {
     const alice = await devLogin(app, `contract-a-${crypto.randomUUID().slice(0, 6)}@example.com`);
     const bob = await devLogin(app, `contract-b-${crypto.randomUUID().slice(0, 6)}@example.com`);
     await grantWorkspaceEntitlement(harness.ctx, alice);

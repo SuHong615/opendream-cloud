@@ -18,10 +18,10 @@ beforeAll(async () => {
         user: String(request.headers.get("x-oc-user-id") ?? ""),
         roles: String(request.headers.get("x-oc-roles") ?? ""),
       };
-      if (url.pathname === "/api/v1/apps" && request.method === "GET") {
+      if (url.pathname === "/api/v1/apps/a1/builds" && request.method === "GET") {
         return Response.json({ items: [{ id: "a1", org_id: lastHeaders.org, name: "demo" }], next_cursor: null });
       }
-      if (url.pathname === "/api/v1/apps" && request.method === "POST") {
+      if (url.pathname === "/api/v1/apps/a1/builds" && request.method === "POST") {
         const body = (await request.json()) as Record<string, unknown>;
         return Response.json({ id: "a-new", version: 1, ...body }, { status: 201 });
       }
@@ -42,7 +42,7 @@ afterAll(async () => {
 describe("control-plane App Center 门面", () => {
   test("APP-PROXY-01 GET 转发并携带租户身份", async () => {
     const session = await devLogin(harness.app, `app-proxy-${crypto.randomUUID().slice(0, 6)}@example.com`);
-    const response = await harness.app.inject({ method: "GET", url: "/api/v1/apps", headers: { cookie: session.cookie } });
+    const response = await harness.app.inject({ method: "GET", url: "/api/v1/apps/a1/builds", headers: { cookie: session.cookie } });
     expect(response.statusCode).toBe(200);
     expect((response.json() as { items: Array<{ id: string }> }).items[0]?.id).toBe("a1");
     expect(lastHeaders.org).toBe(session.orgId);
@@ -51,12 +51,12 @@ describe("control-plane App Center 门面", () => {
 
   test("APP-PROXY-02 写操作必须 CSRF；app-center 403 原样透传", async () => {
     const session = await devLogin(harness.app, `app-proxy-${crypto.randomUUID().slice(0, 6)}@example.com`);
-    const noCsrf = await harness.app.inject({ method: "POST", url: "/api/v1/apps", headers: { cookie: session.cookie }, payload: { name: "x" } });
+    const noCsrf = await harness.app.inject({ method: "POST", url: "/api/v1/apps/a1/builds", headers: { cookie: session.cookie }, payload: { name: "x" } });
     expect(noCsrf.statusCode).toBe(403);
 
     const created = await harness.app.inject({
       method: "POST",
-      url: "/api/v1/apps",
+      url: "/api/v1/apps/a1/builds",
       headers: headers(session),
       payload: { name: "x" },
     });
@@ -70,7 +70,7 @@ describe("control-plane App Center 门面", () => {
     const broken = await setupHarness({ APP_CENTER_URL: "http://127.0.0.1:1" });
     try {
       const session = await devLogin(broken.app, `app-proxy-${crypto.randomUUID().slice(0, 6)}@example.com`);
-      const response = await broken.app.inject({ method: "GET", url: "/api/v1/apps", headers: { cookie: session.cookie } });
+      const response = await broken.app.inject({ method: "GET", url: "/api/v1/apps/a1/builds", headers: { cookie: session.cookie } });
       expect(response.statusCode).toBe(502);
       expect((response.json() as { error: { code: string } }).error.code).toBe("upstream_error");
     } finally {

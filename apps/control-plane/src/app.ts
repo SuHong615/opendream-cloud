@@ -28,6 +28,7 @@ import { registerApiKeyRoutes } from "./routes/api-keys";
 import { registerModelRoutes } from "./routes/models";
 import { registerMcpRoutes } from "./routes/mcp";
 import { registerAppRoutes } from "./routes/apps";
+import { registerApplicationDeploymentRoutes } from "./routes/app-deployment";
 import { registerWorkflowDigitalHumanRoutes } from "./routes/workflow-dh";
 import { registerM5Routes } from "./routes/m5";
 import { registerAgentWorkforceRoutes } from "./routes/workforce";
@@ -48,6 +49,7 @@ import { ApiError } from "./lib/errors";
 import { HEADER_REQUEST_ID } from "./lib/constants";
 import { flushCookies } from "./lib/http";
 import { sha256Hex } from "./lib/crypto";
+import { selectDeploymentRunner } from "./deployment/runner";
 import { writeOpencodeConfig } from "./services/opencode-config";
 import { apiKeyPrefix, parseSession } from "./services/auth";
 
@@ -213,6 +215,29 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/model-policies/:policyId/preview" },
   { method: "GET", path: "/api/v1/workspaces" },
   { method: "POST", path: "/api/v1/workspaces" },
+  // P0-M4b2a application, immutable release, runtime profile and deployment controls
+  { method: "GET", path: "/api/v1/apps/:id" },
+  { method: "PATCH", path: "/api/v1/apps/:id" },
+  { method: "GET", path: "/api/v1/apps/:id/releases" },
+  { method: "POST", path: "/api/v1/apps/:id/releases" },
+  { method: "POST", path: "/api/v1/apps/:id/releases/:releaseId/publish" },
+  { method: "POST", path: "/api/v1/apps/:id/releases/:releaseId/deprecate" },
+  { method: "GET", path: "/api/v1/runtime-profiles" },
+  { method: "POST", path: "/api/v1/runtime-profiles" },
+  { method: "PATCH", path: "/api/v1/runtime-profiles/:id" },
+  { method: "POST", path: "/api/v1/apps/:id/deployments" },
+  { method: "GET", path: "/api/v1/deployments" },
+  { method: "GET", path: "/api/v1/deployments/:id" },
+  { method: "GET", path: "/api/v1/deployments/:id/events" },
+  { method: "POST", path: "/api/v1/deployments/:id/stop" },
+  { method: "POST", path: "/api/v1/deployments/:id/rollback" },
+  { method: "POST", path: "/api/v1/deployments/:id/delete" },
+  { method: "POST", path: "/api/v1/deployments/:id/access-ticket" },
+  { method: "GET", path: "/api/v1/app-entitlements" },
+  { method: "POST", path: "/api/v1/app-entitlements" },
+  { method: "POST", path: "/api/v1/app-entitlements/:id/approve" },
+  { method: "POST", path: "/api/v1/app-entitlements/:id/reject" },
+  { method: "POST", path: "/api/v1/app-entitlements/:id/revoke" },
   { method: "GET", path: "/api/v1/workspace-entitlements" },
   { method: "POST", path: "/api/v1/workspace-entitlements" },
   { method: "GET", path: "/api/v1/workspace-entitlements/me" },
@@ -271,6 +296,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
     }
   }
 
+  const deploymentRunner = selectDeploymentRunner(env);
   const ctx = {
     env,
     database,
@@ -280,6 +306,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
     postgres: usePostgres,
     version: "0.1.0-g4",
     provisioner: undefined as unknown as Provisioner,
+    deploymentRunner,
   } satisfies AppContext;
 
   if (env.NODE_ENV === "production" && env.PROVISIONER !== "k8s") {
@@ -417,6 +444,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerApiKeyRoutes(app, ctx);
   registerModelRoutes(app, ctx);
   registerMcpRoutes(app, ctx);
+  registerApplicationDeploymentRoutes(app, ctx);
   registerAppRoutes(app, ctx);
   registerWorkflowDigitalHumanRoutes(app, ctx);
   registerM5Routes(app, ctx);
