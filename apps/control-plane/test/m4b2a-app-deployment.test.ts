@@ -265,6 +265,17 @@ describe("P0-M4b2a application and release control plane", () => {
     expect((detail.json() as { status: string }).status).toBe("live");
   });
 
+  test("M4B2A-QUOTA-FALLBACK legacy org and team without quota rows use schema defaults", async () => {
+    const admin = await devLogin(app, email("m4b2a-default-quota"));
+    const teamId = defaultTeamId(admin.orgId);
+    expect(countRows("org_quotas", "org_id = ?", [admin.orgId])).toBe(0);
+    expect(countRows("team_quotas", "team_id = ?", [teamId])).toBe(0);
+
+    const application = await createApp(admin, teamId);
+    const release = await createRelease(admin, application.id);
+    const deployed = await deploy(admin, application.id, release.id, SHARED_PROFILE);
+    expect(deployed.statusCode).toBe(201);
+  });
   test("M4B2A-RELEASE versions are append-only, create/publish replay is stable and published content is immutable", async () => {
     const admin = await devLogin(app, email("m4b2a-release-admin"));
     const teamId = defaultTeamId(admin.orgId);

@@ -221,11 +221,13 @@ export async function updateApplication(
   );
 }
 
+const DEFAULT_APP_QUOTA = 20;
+
 export async function applicationQuota(
   ctx: AppContext,
   orgId: string,
   teamId: string,
-): Promise<{ teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number } | null> {
+): Promise<{ teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number }> {
   const [teamQuota, orgQuota, counts] = await Promise.all([
     ctx.dbPort.get<{ apps: number | string }>(
       "SELECT apps FROM team_quotas WHERE org_id = ? AND team_id = ?",
@@ -237,12 +239,12 @@ export async function applicationQuota(
     ),
     countLiveApplications(ctx, orgId, teamId),
   ]);
-  if (!teamQuota || !orgQuota) return null;
+  // Quota rows are optional for legacy tenants; their database defaults are the effective limits.
   return {
     teamUsed: counts.team,
     orgUsed: counts.org,
-    teamLimit: Number(teamQuota.apps),
-    orgLimit: Number(orgQuota.apps),
+    teamLimit: Number(teamQuota?.apps ?? DEFAULT_APP_QUOTA),
+    orgLimit: Number(orgQuota?.apps ?? DEFAULT_APP_QUOTA),
   };
 }
 

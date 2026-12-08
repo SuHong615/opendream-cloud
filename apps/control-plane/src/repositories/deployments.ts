@@ -329,12 +329,14 @@ export async function transitionDeployment(
   );
 }
 
+const DEFAULT_DEPLOYMENT_QUOTA = 20;
+
 export async function deploymentQuota(
   ctx: AppContext,
   orgId: string,
   teamId: string,
   excludeDeploymentId?: string,
-): Promise<{ teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number } | null> {
+): Promise<{ teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number }> {
   const teamQuota = await ctx.dbPort.get<{ deployments: number | string }>(
     "SELECT deployments FROM team_quotas WHERE org_id = ? AND team_id = ?",
     [orgId, teamId],
@@ -343,7 +345,6 @@ export async function deploymentQuota(
     "SELECT deployments FROM org_quotas WHERE org_id = ?",
     [orgId],
   );
-  if (!teamQuota || !orgQuota) return null;
   const exclude = excludeDeploymentId ? " AND id <> ?" : "";
   const teamParams = excludeDeploymentId ? [orgId, teamId, excludeDeploymentId] : [orgId, teamId];
   const orgParams = excludeDeploymentId ? [orgId, excludeDeploymentId] : [orgId];
@@ -357,11 +358,12 @@ export async function deploymentQuota(
       orgParams,
     ),
   ]);
+  // Quota rows are optional for legacy tenants; their database defaults are the effective limits.
   return {
     teamUsed: Number(team?.c ?? 0),
     orgUsed: Number(org?.c ?? 0),
-    teamLimit: Number(teamQuota.deployments),
-    orgLimit: Number(orgQuota.deployments),
+    teamLimit: Number(teamQuota?.deployments ?? DEFAULT_DEPLOYMENT_QUOTA),
+    orgLimit: Number(orgQuota?.deployments ?? DEFAULT_DEPLOYMENT_QUOTA),
   };
 }
 
