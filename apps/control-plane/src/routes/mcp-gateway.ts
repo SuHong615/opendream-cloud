@@ -46,7 +46,9 @@ import {
  * never degrade into an allow.
  */
 
-const SECRET_REF_PATTERN = /^[A-Za-z0-9_./:@+-]+$/u;
+// A reference always carries a scheme (env:NAME, vault://..., kms://...); a bare string is
+// treated as plaintext and rejected so secrets cannot be persisted by accident.
+const SECRET_REF_PATTERN = /^[a-z][a-z0-9+.-]*:[A-Za-z0-9_./:@+-]+$/u;
 
 function looksLikePlaintextSecret(value: string): boolean {
   return /^(sk-|ghp_|xox[baprs]-)/iu.test(value) || /\bBearer\s/u.test(value);
@@ -57,7 +59,7 @@ const secretRefSchema = z
   .min(1)
   .max(300)
   .refine((value) => SECRET_REF_PATTERN.test(value) && !looksLikePlaintextSecret(value), {
-    message: "auth_secret_ref must be a secret reference, not a plaintext secret",
+    message: "auth_secret_ref must be a scheme-prefixed secret reference (e.g. env:NAME), not a plaintext secret",
   });
 
 const transportSchema = z.enum(["http", "sse", "stdio"]);

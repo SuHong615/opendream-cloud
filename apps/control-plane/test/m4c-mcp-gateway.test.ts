@@ -207,6 +207,9 @@ describe("P0-M4c MCP connection control plane", () => {
     expect(plaintext.statusCode).toBe(400);
     expect((plaintext.json() as { error: { code: string } }).error.code).toBe("validation_failed");
 
+    const bareValue = await createConnection(admin, { auth_secret_ref: "raw-token-value" });
+    expect(bareValue.statusCode).toBe(400);
+
     const byBuilder = await createConnection(builder);
     expect(byBuilder.statusCode).toBe(403);
   });
