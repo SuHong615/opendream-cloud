@@ -2,7 +2,7 @@
 // Copyright 2026 suhong
 // Author: suhong
 import type { AppContext } from "../context";
-import type { DatabasePort } from "../db/port";
+import { currentTenantScope, type DatabasePort } from "../db/port";
 import { randomId } from "../lib/crypto";
 import { writeAuditInTransaction } from "../services/audit";
 
@@ -86,12 +86,32 @@ export function jsonValue(value: unknown): unknown {
   }
 }
 
+/**
+ * Run a repository read in the tenant scope.
+ *
+ * PostgreSQL `opencode_app` has NOBYPASSRLS; a query executed without `app.org_id` sees zero
+ * rows on every FORCE RLS table. Session-authenticated requests enter a tenant scope in
+ * `app.ts`, but service-token callbacks (`/internal/...`) have no session, so every read that
+ * can be reached from those routes must bind the GUC explicitly. Callers that are already
+ * inside a `withTenant()` transaction reuse its bound client instead of opening another one.
+ */
+async function tenantRead<T>(
+  ctx: AppContext,
+  orgId: string,
+  fn: (db: DatabasePort) => Promise<T>,
+  userId?: string,
+): Promise<T> {
+  if (currentTenantScope()?.client) return fn(ctx.dbPort);
+  if (ctx.dbPort.dialect !== "postgres") return fn(ctx.dbPort);
+  return ctx.dbPort.withTenant(orgId, fn, { userId });
+}
+
 export async function findTask(ctx: AppContext, orgId: string, id: string): Promise<TaskRow | null> {
-  return ctx.dbPort.get<TaskRow>("SELECT * FROM tasks WHERE org_id = ? AND id = ?", [orgId, id]);
+  return tenantRead(ctx, orgId, (db) => db.get<TaskRow>("SELECT * FROM tasks WHERE org_id = ? AND id = ?", [orgId, id]));
 }
 
 export async function findTaskRun(ctx: AppContext, orgId: string, id: string): Promise<TaskRunRow | null> {
-  return ctx.dbPort.get<TaskRunRow>("SELECT * FROM task_runs WHERE org_id = ? AND id = ?", [orgId, id]);
+  return tenantRead(ctx, orgId, (db) => db.get<TaskRunRow>("SELECT * FROM task_runs WHERE org_id = ? AND id = ?", [orgId, id]));
 }
 
 export async function findTaskRunByIdempotency(
@@ -100,9 +120,11 @@ export async function findTaskRunByIdempotency(
   taskId: string,
   key: string,
 ): Promise<TaskRunRow | null> {
-  return ctx.dbPort.get<TaskRunRow>(
-    "SELECT * FROM task_runs WHERE org_id = ? AND task_id = ? AND idempotency_key = ?",
-    [orgId, taskId, key],
+  return tenantRead(ctx, orgId, (db) =>
+    db.get<TaskRunRow>(
+      "SELECT * FROM task_runs WHERE org_id = ? AND task_id = ? AND idempotency_key = ?",
+      [orgId, taskId, key],
+    ),
   );
 }
 
@@ -112,9 +134,11 @@ export async function findTaskArtifactByIdempotency(
   runId: string,
   key: string,
 ): Promise<TaskArtifactRow | null> {
-  return ctx.dbPort.get<TaskArtifactRow>(
-    "SELECT * FROM task_artifacts WHERE org_id = ? AND run_id = ? AND idempotency_key = ?",
-    [orgId, runId, key],
+  return tenantRead(ctx, orgId, (db) =>
+    db.get<TaskArtifactRow>(
+      "SELECT * FROM task_artifacts WHERE org_id = ? AND run_id = ? AND idempotency_key = ?",
+      [orgId, runId, key],
+    ),
   );
 }
 
@@ -131,11 +155,13 @@ export async function findLatestDeploymentForApp(
   status: string;
   created_at: number;
 } | null> {
-  return ctx.dbPort.get(
-    `SELECT id, org_id, team_id, app_id, release_id, status, created_at
-       FROM deployments WHERE org_id = ? AND app_id = ?
-       ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [orgId, appId],
+  return tenantRead(ctx, orgId, (db) =>
+    db.get(
+      `SELECT id, org_id, team_id, app_id, release_id, status, created_at
+         FROM deployments WHERE org_id = ? AND app_id = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [orgId, appId],
+    ),
   );
 }
 
@@ -144,24 +170,26 @@ export async function taskQuota(
   orgId: string,
   teamId: string,
 ): Promise<{ teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number }> {
-  const [teamQuota, orgQuota, team, org] = await Promise.all([
-    ctx.dbPort.get<{ tasks: number | string }>("SELECT tasks FROM team_quotas WHERE org_id = ? AND team_id = ?", [orgId, teamId]),
-    ctx.dbPort.get<{ tasks: number | string }>("SELECT tasks FROM org_quotas WHERE org_id = ?", [orgId]),
-    ctx.dbPort.get<{ c: number | string }>(
-      "SELECT COUNT(*) AS c FROM tasks WHERE org_id = ? AND team_id = ? AND state IN ('queued','running')",
-      [orgId, teamId],
-    ),
-    ctx.dbPort.get<{ c: number | string }>(
-      "SELECT COUNT(*) AS c FROM tasks WHERE org_id = ? AND state IN ('queued','running')",
-      [orgId],
-    ),
-  ]);
-  return {
-    teamUsed: Number(team?.c ?? 0),
-    orgUsed: Number(org?.c ?? 0),
-    teamLimit: Number(teamQuota?.tasks ?? 100),
-    orgLimit: Number(orgQuota?.tasks ?? 100),
-  };
+  return tenantRead(ctx, orgId, async (db) => {
+    const [teamQuota, orgQuota, team, org] = await Promise.all([
+      db.get<{ tasks: number | string }>("SELECT tasks FROM team_quotas WHERE org_id = ? AND team_id = ?", [orgId, teamId]),
+      db.get<{ tasks: number | string }>("SELECT tasks FROM org_quotas WHERE org_id = ?", [orgId]),
+      db.get<{ c: number | string }>(
+        "SELECT COUNT(*) AS c FROM tasks WHERE org_id = ? AND team_id = ? AND state IN ('queued','running')",
+        [orgId, teamId],
+      ),
+      db.get<{ c: number | string }>(
+        "SELECT COUNT(*) AS c FROM tasks WHERE org_id = ? AND state IN ('queued','running')",
+        [orgId],
+      ),
+    ]);
+    return {
+      teamUsed: Number(team?.c ?? 0),
+      orgUsed: Number(org?.c ?? 0),
+      teamLimit: Number(teamQuota?.tasks ?? 100),
+      orgLimit: Number(orgQuota?.tasks ?? 100),
+    };
+  });
 }
 
 export async function insertTask(
@@ -179,7 +207,7 @@ export async function insertTask(
   },
 ): Promise<TaskRow> {
   const id = randomId();
-  await ctx.dbPort.withTenant(
+  const row = await ctx.dbPort.withTenant(
     input.orgId,
     async (tx) => {
       await tx.run(
@@ -233,10 +261,14 @@ export async function insertTask(
         },
         requestId: input.requestId,
       });
+      // Return the inserted row from inside the tenant transaction: reading it after COMMIT
+      // would require a second app.org_id binding and silently return NULL under FORCE RLS.
+      return tx.get<TaskRow>("SELECT * FROM tasks WHERE org_id = ? AND id = ?", [input.orgId, id]);
     },
     { userId: input.createdBy },
   );
-  return (await findTask(ctx, input.orgId, id))!;
+  if (!row) throw new Error("task insert failed");
+  return row;
 }
 
 export async function listTasks(
@@ -281,33 +313,41 @@ export async function listTasks(
     params.push(input.deploymentId);
   }
   params.push(input.limit + 1, input.offset);
-  const rows = await ctx.dbPort.all<TaskRow>(
-    `SELECT * FROM tasks WHERE ${where.join(" AND ")}
-      ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-    params,
+  const rows = await tenantRead(ctx, input.orgId, (db) =>
+    db.all<TaskRow>(
+      `SELECT * FROM tasks WHERE ${where.join(" AND ")}
+        ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      params,
+    ),
   );
   const more = rows.length > input.limit;
   return { rows: more ? rows.slice(0, input.limit) : rows, nextOffset: more ? input.offset + input.limit : null };
 }
 
 export async function listTaskRuns(ctx: AppContext, orgId: string, taskId: string): Promise<TaskRunRow[]> {
-  return ctx.dbPort.all<TaskRunRow>(
-    "SELECT * FROM task_runs WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
-    [orgId, taskId],
+  return tenantRead(ctx, orgId, (db) =>
+    db.all<TaskRunRow>(
+      "SELECT * FROM task_runs WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
+      [orgId, taskId],
+    ),
   );
 }
 
 export async function listTaskArtifacts(ctx: AppContext, orgId: string, taskId: string): Promise<TaskArtifactRow[]> {
-  return ctx.dbPort.all<TaskArtifactRow>(
-    "SELECT * FROM task_artifacts WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
-    [orgId, taskId],
+  return tenantRead(ctx, orgId, (db) =>
+    db.all<TaskArtifactRow>(
+      "SELECT * FROM task_artifacts WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
+      [orgId, taskId],
+    ),
   );
 }
 
 export async function listTaskEvents(ctx: AppContext, orgId: string, taskId: string): Promise<TaskEventRow[]> {
-  return ctx.dbPort.all<TaskEventRow>(
-    "SELECT * FROM task_events WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
-    [orgId, taskId],
+  return tenantRead(ctx, orgId, (db) =>
+    db.all<TaskEventRow>(
+      "SELECT * FROM task_events WHERE org_id = ? AND task_id = ? ORDER BY created_at ASC, id ASC",
+      [orgId, taskId],
+    ),
   );
 }
 
@@ -418,8 +458,9 @@ export async function createTaskRun(
     return { run: existing, replayed: true };
   }
   const id = randomId();
+  let created: TaskRunRow | null = null;
   try {
-    await ctx.dbPort.withTenant(
+    created = await ctx.dbPort.withTenant(
       input.orgId,
       async (tx) => {
         const task = await tx.get<TaskRow>("SELECT * FROM tasks WHERE org_id = ? AND id = ?", [input.orgId, input.taskId]);
@@ -455,6 +496,10 @@ export async function createTaskRun(
           detail: { task_id: input.taskId, release_id: task.release_id },
           requestId: input.requestId,
         });
+        // The run row must come back from the same tenant transaction. Reading it after
+        // COMMIT from the request-scoped port returns NULL under FORCE RLS for service-token
+        // callbacks (no session), which previously crashed serializeRun and lost the run id.
+        return tx.get<TaskRunRow>("SELECT * FROM task_runs WHERE org_id = ? AND id = ?", [input.orgId, id]);
       },
       { userId: undefined },
     );
@@ -468,7 +513,8 @@ export async function createTaskRun(
     }
     throw error;
   }
-  return { run: (await findTaskRun(ctx, input.orgId, id))!, replayed: false };
+  if (!created) throw new Error("task run insert failed");
+  return { run: created, replayed: false };
 }
 
 const RUN_TRANSITIONS: Readonly<Record<TaskState, readonly TaskState[]>> = {
@@ -609,8 +655,9 @@ export async function insertTaskArtifact(
     return { artifact: existing, replayed: true };
   }
   const id = randomId();
+  let artifact: TaskArtifactRow | null = null;
   try {
-    await ctx.dbPort.withTenant(
+    artifact = await ctx.dbPort.withTenant(
       input.orgId,
       async (tx) => {
         const run = await tx.get<TaskRunRow>("SELECT * FROM task_runs WHERE org_id = ? AND id = ?", [input.orgId, input.runId]);
@@ -631,6 +678,7 @@ export async function insertTaskArtifact(
           detail: { task_id: run.task_id, run_id: run.id, kind: input.kind, size: input.size },
           requestId: input.requestId,
         });
+        return tx.get<TaskArtifactRow>("SELECT * FROM task_artifacts WHERE org_id = ? AND id = ?", [input.orgId, id]);
       },
       { userId: undefined },
     );
@@ -644,10 +692,8 @@ export async function insertTaskArtifact(
     }
     throw error;
   }
-  return {
-    artifact: (await ctx.dbPort.get<TaskArtifactRow>("SELECT * FROM task_artifacts WHERE org_id = ? AND id = ?", [input.orgId, id]))!,
-    replayed: false,
-  };
+  if (!artifact) throw new Error("task artifact insert failed");
+  return { artifact, replayed: false };
 }
 
 async function appendTaskEvent(
