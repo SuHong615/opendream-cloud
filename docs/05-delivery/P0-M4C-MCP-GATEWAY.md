@@ -2,6 +2,8 @@
 
 - 实现分支：`p0-m4c-mcp-gateway`
 - 实现基线：`origin/main@4bebdf4`
+- 实现 PR：https://github.com/SuHong615/opendream-cloud/pull/28
+- 首个全绿 CI：run `48149407008`（head `800326ab88472c1056dc216b48d5f399a665d382`），22 个作业步骤全通过，含真实 PostgreSQL 16 的 M4C-PG 五条用例
 - 迁移：PostgreSQL `0022_p0_m4c_mcp_gateway.sql`，SQLite `0020_p0_m4c_mcp_gateway.sql`
 - 结论：**M4c 范围内通过**。Connection/Tool/Policy/Invocation 事实在 control-plane；mcp-hub 只执行协议；默认拒绝、写工具审批语义、票据化调用、跨租户/跨团队隔离均已落地并有测试证据。审批 UI/流程仍按计划留到 P1。
 
