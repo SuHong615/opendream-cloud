@@ -136,6 +136,7 @@ async function appendEvent(
     reason: string | null;
     actorId: string | null;
     metadata: Record<string, unknown>;
+    requestId: string | null;
     now: number;
   },
 ): Promise<void> {
@@ -156,7 +157,7 @@ async function appendEvent(
       input.toStatus,
       input.reason,
       input.actorId,
-      JSON.stringify(input.metadata),
+      JSON.stringify({ ...input.metadata, request_id: input.requestId }),
       input.now,
     ],
   );
@@ -178,6 +179,7 @@ export async function insertDeployment(
     actorId: string;
     reason?: string;
     metadata?: Record<string, unknown>;
+    requestId: string;
     now: number;
   },
 ): Promise<DeploymentWithNames> {
@@ -216,6 +218,7 @@ export async function insertDeployment(
           reason: input.reason ?? "created",
           actorId: input.actorId,
           metadata: input.metadata ?? {},
+          requestId: input.requestId,
           now: input.now,
         });
         await enqueueOutboxOn(
@@ -227,6 +230,7 @@ export async function insertDeployment(
             release_id: input.releaseId,
             runtime_profile_id: input.runtimeProfileId,
             mode: input.mode,
+            request_id: input.requestId,
           },
           input.orgId,
         );
@@ -269,6 +273,7 @@ export async function transitionDeployment(
     reason: string | null;
     metadata?: Record<string, unknown>;
     allowIdempotent?: boolean;
+    requestId: string;
     now: number;
   },
 ): Promise<{ row: DeploymentWithNames; changed: boolean; previous: DeploymentStatus } | null> {
@@ -311,6 +316,7 @@ export async function transitionDeployment(
         reason: input.reason,
         actorId: input.actorId,
         metadata: input.metadata ?? {},
+        requestId: input.requestId,
         now: input.now,
       });
       return {

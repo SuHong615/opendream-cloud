@@ -277,9 +277,10 @@ async function applicationReadable(
       row.id,
       row.team_id,
     );
-    return entitlement?.state === "approved" && (entitlement.expires_at === null || entitlement.expires_at > Date.now());
+    if (entitlement?.state !== "approved" || (entitlement.expires_at !== null && entitlement.expires_at <= Date.now())) return false;
+    return hasPublishedApplicationRelease(ctx, principal.orgId, row.id);
   }
-  if (row.visibility === "private") return row.owner_user_id === principal.userId || member;
+  if (row.visibility === "private") return row.owner_user_id === principal.userId;
   if (row.visibility === "org") return true;
   return member;
 }
@@ -311,6 +312,9 @@ async function requireApplicationWrite(
 }
 
 function mapRepositoryError(error: unknown): never {
+  if (error instanceof ReleaseContentConflictError) {
+    throw conflict(error.message, "duplicate_release_content");
+  }
   if (error instanceof ReleaseIdempotencyConflictError || error instanceof DeploymentIdempotencyConflictError) {
     throw new ApiError({ code: "idempotency_conflict", message: error.message });
   }
@@ -328,8 +332,8 @@ function auditSuccess(
   resourceType: string,
   resourceId: string,
   detail: Record<string, unknown> = {},
-): void {
-  auditFromRequest(ctx, {
+): string {
+  return auditFromRequest(ctx, {
     request,
     principal,
     action,
@@ -340,6 +344,91 @@ function auditSuccess(
   });
 }
 
+function assertApplicationDeployable(application: ApplicationRow): void {
+  if (application.status === "suspended" || application.status === "retired") {
+    throw new ApiError({
+      code: "precondition_failed",
+      message: "suspended or retired applications cannot create deployments",
+      reason: "application_not_deployable",
+      details: { app_id: application.id, status: application.status, team_id: application.team_id },
+    });
+  }
+}
+
+function deploymentQuotaDetails(
+  quota: { teamUsed: number; orgUsed: number; teamLimit: number; orgLimit: number } | null,
+  orgId: string,
+  teamId: string,
+): Record<string, unknown> {
+  if (!quota) {
+    return {
+      resource: "deployment",
+      current: 0,
+      used: 0,
+      limit: 0,
+      scope: "quota_not_configured",
+      team_id: teamId,
+      org_id: orgId,
+      release_method: "request a deployment quota allocation from the organization administrator",
+    };
+  }
+  const teamExhausted = quota.teamUsed >= quota.teamLimit;
+  const orgExhausted = quota.orgUsed >= quota.orgLimit;
+  const scope = teamExhausted && orgExhausted ? "team_and_org" : teamExhausted ? "team" : "org";
+  const used = scope === "org" ? quota.orgUsed : quota.teamUsed;
+  const limit = scope === "org" ? quota.orgLimit : teamExhausted && !orgExhausted ? quota.teamLimit : Math.min(quota.teamLimit, quota.orgLimit);
+  return {
+    resource: "deployment",
+    current: used,
+    used,
+    limit,
+    scope,
+    team_id: teamId,
+    org_id: orgId,
+    team_used: quota.teamUsed,
+    team_limit: quota.teamLimit,
+    org_used: quota.orgUsed,
+    org_limit: quota.orgLimit,
+    release_method: "stop or delete an active deployment, or request a quota increase",
+  };
+}
+
+function retentionInstant(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return numeric;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function assertRetentionAllowsDelete(deployment: DeploymentWithNames, now = Date.now()): void {
+  const policy = jsonValue(deployment.retention_policy);
+  const record = policy && typeof policy === "object" && !Array.isArray(policy)
+    ? policy as Record<string, unknown>
+    : {};
+  const legalHoldValue = record.legal_hold ?? record.legal_hold_active ?? record.legalHold;
+  const legalHold = legalHoldValue === true || legalHoldValue === "active" ||
+    (!!legalHoldValue && typeof legalHoldValue === "object" && (legalHoldValue as Record<string, unknown>).active === true);
+  const futureField = ["delete_after", "retain_until", "retention_until"].find((field) => {
+    const instant = retentionInstant(record[field]);
+    return instant !== null && instant > now;
+  });
+  if (legalHold || futureField) {
+    throw new ApiError({
+      code: "precondition_failed",
+      message: "deployment retention policy still prevents deletion",
+      reason: "retention_active",
+      details: {
+        deployment_id: deployment.id,
+        retention_policy: record,
+        block: legalHold ? "legal_hold" : futureField,
+        until: futureField ? record[futureField] : null,
+      },
+    });
+  }
+}
+
 async function applyRunnerStatus(
   ctx: AppContext,
   deployment: DeploymentWithNames,
@@ -347,6 +436,7 @@ async function applyRunnerStatus(
   actorId: string,
   reason: string | null,
   metadata: Record<string, unknown> = {},
+  requestId: string,
 ): Promise<DeploymentWithNames> {
   let current = deployment;
   const pathFor = (from: DeploymentStatus, to: DeploymentStatus): DeploymentStatus[] => {
@@ -368,6 +458,7 @@ async function applyRunnerStatus(
       reason,
       metadata: next === status ? { ...metadata, ...(metadata.url === undefined ? {} : { url: metadata.url }) } : undefined,
       allowIdempotent: true,
+      requestId,
       now: Date.now(),
     });
     if (!changed) {
@@ -378,7 +469,7 @@ async function applyRunnerStatus(
   return current;
 }
 
-async function runProvision(ctx: AppContext, deployment: DeploymentWithNames, actorId: string): Promise<DeploymentWithNames> {
+async function runProvision(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
   let result;
   try {
     result = await ctx.deploymentRunner.provision({
@@ -405,10 +496,11 @@ async function runProvision(ctx: AppContext, deployment: DeploymentWithNames, ac
     actorId,
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
+    requestId,
   );
 }
 
-async function runStop(ctx: AppContext, deployment: DeploymentWithNames, actorId: string): Promise<DeploymentWithNames> {
+async function runStop(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
   let result;
   try {
     result = await ctx.deploymentRunner.stop({
@@ -435,10 +527,12 @@ async function runStop(ctx: AppContext, deployment: DeploymentWithNames, actorId
     actorId,
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
+    requestId,
   );
 }
 
-async function runDelete(ctx: AppContext, deployment: DeploymentWithNames, actorId: string): Promise<DeploymentWithNames> {
+async function runDelete(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
+  assertRetentionAllowsDelete(deployment);
   let result;
   try {
     result = await ctx.deploymentRunner.delete({
@@ -465,6 +559,7 @@ async function runDelete(ctx: AppContext, deployment: DeploymentWithNames, actor
     actorId,
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
+    requestId,
   );
 }
 
@@ -512,9 +607,9 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     );
     await requirePermission(ctx, request, principal, "app.read", { type: "application" });
     const role = canonicalRole(principal.role);
-    if (role === "viewer") {
-      await expireAppEntitlements(ctx, principal.orgId);
-    }
+    await expireAppEntitlements(ctx, principal.orgId, Date.now(), {
+      requestId: requestIdFor(request),
+    });
     let statuses: ApplicationStatus[] | undefined = query.status ? [query.status] : undefined;
     if (query.scope === "work" || role === "viewer") {
       const workStatuses: ApplicationStatus[] = ["released", "live"];
@@ -533,6 +628,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       grantedToUserId: role === "viewer" ? principal.userId : undefined,
       includeAllTeams,
       includeOrgVisibility: !includeAllTeams,
+      requirePublishedApplicationRelease: query.scope === "work" || role === "viewer",
     });
     return {
       items: result.rows.map(serializeApplication),
@@ -718,20 +814,21 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     if (!release || release.kind !== "application" || release.resource_id !== id) {
       throw notFound("release not found");
     }
+    const requestId = requestIdFor(request);
     const published = await markReleasePublished(ctx, {
       orgId: principal.orgId,
       id: releaseId,
       actorId: principal.userId,
-      requestId: requestIdFor(request),
+      requestId,
       now: Date.now(),
     });
     if (!published) throw conflict("release cannot be published from its current state", "invalid_state_transition");
-    auditSuccess(ctx, request, principal, "app.release.published", "release", releaseId, {
+    const auditId = auditSuccess(ctx, request, principal, "app.release.published", "release", releaseId, {
       application_id: id,
       version: published.row.version,
       changed: published.changed,
     });
-    return serializeRelease(published.row);
+    return { release: serializeRelease(published.row), request_id: requestId, audit_id: auditId };
   });
 
   app.post("/api/v1/apps/:id/releases/:releaseId/deprecate", async (request) => {
@@ -759,28 +856,6 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     return serializeRelease(deprecated.row);
   });
 
-  app.post("/api/v1/releases/:id/deprecate", async (request) => {
-    const principal = await requireSession(ctx, request);
-    requireCsrf(request, principal);
-    const { id } = parseInput(idParams, request.params, "params");
-    const release = await findRelease(ctx, principal.orgId, id);
-    if (!release || release.kind !== "application") throw notFound("release not found");
-    await requireApplicationWrite(ctx, request, principal, release.resource_id);
-    await requirePermission(ctx, request, principal, "app.publish", { type: "release", id });
-    const deprecated = await markReleaseDeprecated(ctx, {
-      orgId: principal.orgId,
-      id,
-      actorId: principal.userId,
-      now: Date.now(),
-    });
-    if (!deprecated) throw conflict("only a published release can be deprecated", "invalid_state_transition");
-    auditSuccess(ctx, request, principal, "app.release.deprecated", "release", id, {
-      application_id: release.resource_id,
-      version: deprecated.row.version,
-      changed: deprecated.changed,
-    });
-    return serializeRelease(deprecated.row);
-  });
 
   app.get("/api/v1/runtime-profiles", async (request) => {
     const principal = await requireSession(ctx, request);
@@ -939,7 +1014,9 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const { id } = parseInput(appIdParams, request.params, "params");
+    const requestId = requestIdFor(request);
     const application = await requireApplicationWrite(ctx, request, principal, id);
+    assertApplicationDeployable(application);
     await requirePermission(ctx, request, principal, "app.deploy", { type: "application", id });
     const key = idempotencyKey(request);
     const body = parseInput(
@@ -1016,7 +1093,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         code: "conflict",
         message: "deployment quota has no headroom",
         reason: "app_quota_exceeded",
-        details: quota ?? { team_id: application.team_id, resource: "deployment" },
+        details: deploymentQuotaDetails(quota, principal.orgId, application.team_id),
       });
     }
     let created: DeploymentWithNames;
@@ -1033,6 +1110,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         idempotencyKey: key,
         idempotencyHash: hash,
         actorId: principal.userId,
+        requestId,
         now: Date.now(),
       });
     } catch (error) {
@@ -1044,7 +1122,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       runtime_profile_id: profile.id,
       mode,
     });
-    const final = await runProvision(ctx, created, principal.userId);
+    const final = await runProvision(ctx, created, principal.userId, requestId);
     auditSuccess(ctx, request, principal, "deployment.runner.provision", "deployment", final.id, {
       status: final.status,
       failure_reason: final.failure_reason,
@@ -1086,6 +1164,8 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         reason: row.reason,
         actor_id: row.actor_id,
         metadata: jsonValue(row.metadata),
+        request_id: (jsonValue(row.metadata) as Record<string, unknown>).request_id ?? null,
+        audit_id: (jsonValue(row.metadata) as Record<string, unknown>).audit_id ?? null,
         created_at: toIso(row.created_at),
       })),
       next_cursor: result.nextCursor,
@@ -1104,7 +1184,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     if (!["queued", "provisioning", "deploying", "running", "degraded"].includes(current.status)) {
       throw conflict("deployment cannot be stopped from its current state", "invalid_state_transition");
     }
-    const final = await runStop(ctx, current, principal.userId);
+    const final = await runStop(ctx, current, principal.userId, requestIdFor(request));
     auditSuccess(ctx, request, principal, "deployment.stopped", "deployment", id, {
       from_status: current.status,
       status: final.status,
@@ -1117,8 +1197,12 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const { id } = parseInput(deploymentParams, request.params, "params");
+    const requestId = requestIdFor(request);
     const current = await requireDeploymentWrite(ctx, request, principal, id);
     await requirePermission(ctx, request, principal, "app.deployment.manage", { type: "deployment", id });
+    const application = await findApplication(ctx, principal.orgId, current.app_id);
+    if (!application) throw notFound("application not found");
+    assertApplicationDeployable(application);
     const body = parseInput(
       z.object({
         release_id: uuid,
@@ -1192,7 +1276,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         code: "conflict",
         message: "deployment quota has no headroom",
         reason: "app_quota_exceeded",
-        details: quota ?? { team_id: current.team_id, resource: "deployment" },
+        details: deploymentQuotaDetails(quota, principal.orgId, current.team_id),
       });
     }
     let created: DeploymentWithNames;
@@ -1211,17 +1295,18 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         actorId: principal.userId,
         reason: "rollback",
         metadata: { rollback_from_deployment_id: current.id, previous_release_id: current.release_id },
+        requestId,
         now: Date.now(),
       });
     } catch (error) {
       mapRepositoryError(error);
     }
-    const final = await runProvision(ctx, created, principal.userId);
+    const final = await runProvision(ctx, created, principal.userId, requestId);
     if (
       ["running", "degraded"].includes(final.status) &&
       ["queued", "provisioning", "deploying", "running", "degraded"].includes(current.status)
     ) {
-      await runStop(ctx, current, principal.userId);
+      await runStop(ctx, current, principal.userId, requestId);
     }
     auditSuccess(ctx, request, principal, "deployment.rollback", "deployment", final.id, {
       app_id: current.app_id,
@@ -1257,7 +1342,8 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     if (!["stopped", "failed"].includes(current.status)) {
       throw conflict("deployment must be stopped or failed before deletion", "invalid_state_transition");
     }
-    const final = await runDelete(ctx, current, principal.userId);
+    assertRetentionAllowsDelete(current);
+    const final = await runDelete(ctx, current, principal.userId, requestIdFor(request));
     auditSuccess(ctx, request, principal, "deployment.deleted", "deployment", id, {
       from_status: current.status,
       status: final.status,
@@ -1291,7 +1377,9 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
   app.get("/api/v1/app-entitlements", async (request) => {
     const principal = await requireSession(ctx, request);
     await requirePermission(ctx, request, principal, "app.entitlement.read", { type: "app_entitlement" });
-    await expireAppEntitlements(ctx, principal.orgId);
+    await expireAppEntitlements(ctx, principal.orgId, Date.now(), {
+      requestId: requestIdFor(request),
+    });
     const query = parseInput(
       z.object({
         state: z.enum(["pending", "approved", "rejected", "revoked", "expired"]).optional(),
@@ -1470,7 +1558,9 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     requireCsrf(request, principal);
     const { id } = parseInput(idParams, request.params, "params");
     const body = parseInput(z.object({ reason: z.string().trim().min(1).max(500) }), request.body ?? {});
-    await expireAppEntitlements(ctx, principal.orgId);
+    await expireAppEntitlements(ctx, principal.orgId, Date.now(), {
+      requestId: requestIdFor(request),
+    });
     const row = await requireAppEntitlementDecisionScope(ctx, request, principal, id, "app.entitlement.revoke");
     if (row.state !== "approved") throw conflict("only approved app entitlements can be revoked", "invalid_state_transition");
     const updated = await revokeAppEntitlement(ctx, {

@@ -92,6 +92,9 @@ export const ERROR_REASONS = [
   "app_entitlement_required",
   "idempotency_key_required",
   "invalid_state_transition",
+  "duplicate_release_content",
+  "application_not_deployable",
+  "retention_active",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 
