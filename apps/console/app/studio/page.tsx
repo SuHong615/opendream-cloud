@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import type { DeploymentRecord } from "@/lib/app-deployment-types";
+import type { DeploymentRecord, RuntimeProfileSummary } from "@/lib/app-deployment-types";
 
 const ENTRIES = [
   {
@@ -30,6 +30,7 @@ const ENTRIES = [
 
 export default function StudioPage() {
   const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
+  const [profiles, setProfiles] = useState<RuntimeProfileSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(null);
 
@@ -37,8 +38,12 @@ export default function StudioPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.listDeployments();
-      setDeployments(response.items);
+      const [deploymentsResponse, profilesResponse] = await Promise.all([
+        api.listDeployments(),
+        api.listRuntimeProfiles().catch(() => ({ items: [] as RuntimeProfileSummary[] })),
+      ]);
+      setDeployments(deploymentsResponse.items);
+      setProfiles(profilesResponse.items);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
       setDeployments([]);
@@ -57,6 +62,8 @@ export default function StudioPage() {
   }, [load]);
 
   const running = deployments.filter((item) => item.status === "running").length;
+  const sharedProfiles = profiles.filter((item) => item.mode === "shared").length;
+  const dedicatedProfiles = profiles.filter((item) => item.mode === "dedicated").length;
 
   return (
     <AppShell>
@@ -91,7 +98,7 @@ export default function StudioPage() {
             <Link href="/deployments" className="text-sm text-primary hover:underline">查看全部</Link>
           </div>
           <p className="mt-1 text-sm text-fg-secondary">
-            共 {deployments.length} 个 Deployment，其中 {running} 个运行中。
+            共 {deployments.length} 个 Deployment，其中 {running} 个运行中；RuntimeProfile {profiles.length} 个（shared {sharedProfiles} / dedicated {dedicatedProfiles}）。
           </p>
 
           {error && (
