@@ -88,6 +88,8 @@ export function requestIdFor(request: FastifyRequest): string {
 export function auditFromRequest(
   ctx: AppContext,
   input: {
+    /** Preset the audit id so a business response and related event can share correlation. */
+    id?: string;
     principal?: Principal;
     request: FastifyRequest;
     action: string;
@@ -101,6 +103,7 @@ export function auditFromRequest(
   },
 ): string {
   const audit: AuditInput = {
+    id: input.id,
     orgId: input.orgId ?? input.principal?.orgId ?? null,
     actorType: input.actor?.type ?? (input.principal ? "user" : "system"),
     actorId: input.actor ? (input.actor.id ?? null) : (input.principal?.userId ?? null),
@@ -116,7 +119,7 @@ export function auditFromRequest(
   if (!ctx.postgres) return writeAudit(ctx.sqlite, audit);
   // Audit is best-effort and must never fail the business request. Allocate the id first so the
   // response can correlate with the eventual audit row.
-  const auditId = randomId();
+  const auditId = input.id ?? randomId();
   audit.id = auditId;
   void writeAuditAsync(ctx, audit).catch((error) => console.error("[audit] write failed", error));
   return auditId;

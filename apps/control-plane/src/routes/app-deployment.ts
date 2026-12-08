@@ -7,7 +7,7 @@ import type { AppContext } from "../context";
 import type { Principal } from "../types";
 import { ApiError, conflict, forbidden, notFound } from "../lib/errors";
 import { canonicalRole } from "../lib/permissions";
-import { sha256Hex } from "../lib/crypto";
+import { randomId, sha256Hex } from "../lib/crypto";
 import {
   applicationNextStatus,
   applicationQuota,
@@ -332,8 +332,10 @@ function auditSuccess(
   resourceType: string,
   resourceId: string,
   detail: Record<string, unknown> = {},
+  auditId?: string,
 ): string {
   return auditFromRequest(ctx, {
+    id: auditId,
     request,
     principal,
     action,
@@ -342,6 +344,26 @@ function auditSuccess(
     outcome: "success",
     detail,
   });
+}
+
+function requireDeploymentConfirmation(
+  request: FastifyRequest,
+  deploymentId: string,
+  body: unknown,
+): void {
+  const confirmation = parseInput(
+    z.object({
+      confirm: z.literal(true),
+      confirm_deployment_id: uuid,
+    }),
+    body ?? {},
+  );
+  if (confirmation.confirm_deployment_id !== deploymentId) {
+    throw new ApiError({
+      code: "validation_failed",
+      message: "confirm_deployment_id must match the deployment id",
+    });
+  }
 }
 
 function assertApplicationDeployable(application: ApplicationRow): void {
@@ -437,6 +459,7 @@ async function applyRunnerStatus(
   reason: string | null,
   metadata: Record<string, unknown> = {},
   requestId: string,
+  auditId?: string,
 ): Promise<DeploymentWithNames> {
   let current = deployment;
   const pathFor = (from: DeploymentStatus, to: DeploymentStatus): DeploymentStatus[] => {
@@ -456,7 +479,11 @@ async function applyRunnerStatus(
       to: next,
       actorId,
       reason,
-      metadata: next === status ? { ...metadata, ...(metadata.url === undefined ? {} : { url: metadata.url }) } : undefined,
+      metadata: {
+        ...(next === status ? metadata : {}),
+        ...(auditId ? { audit_id: auditId } : {}),
+        ...(next === status && metadata.url !== undefined ? { url: metadata.url } : {}),
+      },
       allowIdempotent: true,
       requestId,
       now: Date.now(),
@@ -469,7 +496,13 @@ async function applyRunnerStatus(
   return current;
 }
 
-async function runProvision(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
+async function runProvision(
+  ctx: AppContext,
+  deployment: DeploymentWithNames,
+  actorId: string,
+  requestId: string,
+  auditId?: string,
+): Promise<DeploymentWithNames> {
   let result;
   try {
     result = await ctx.deploymentRunner.provision({
@@ -497,10 +530,17 @@ async function runProvision(ctx: AppContext, deployment: DeploymentWithNames, ac
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
     requestId,
+    auditId,
   );
 }
 
-async function runStop(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
+async function runStop(
+  ctx: AppContext,
+  deployment: DeploymentWithNames,
+  actorId: string,
+  requestId: string,
+  auditId?: string,
+): Promise<DeploymentWithNames> {
   let result;
   try {
     result = await ctx.deploymentRunner.stop({
@@ -528,10 +568,17 @@ async function runStop(ctx: AppContext, deployment: DeploymentWithNames, actorId
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
     requestId,
+    auditId,
   );
 }
 
-async function runDelete(ctx: AppContext, deployment: DeploymentWithNames, actorId: string, requestId: string): Promise<DeploymentWithNames> {
+async function runDelete(
+  ctx: AppContext,
+  deployment: DeploymentWithNames,
+  actorId: string,
+  requestId: string,
+  auditId?: string,
+): Promise<DeploymentWithNames> {
   assertRetentionAllowsDelete(deployment);
   let result;
   try {
@@ -560,6 +607,7 @@ async function runDelete(ctx: AppContext, deployment: DeploymentWithNames, actor
     result.reason ?? (result.status === "failed" ? "deployment_runner_failed" : "runner_reported"),
     { ...(result.metadata ?? {}), ...(result.url === undefined ? {} : { url: result.url }) },
     requestId,
+    auditId,
   );
 }
 
@@ -1100,6 +1148,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         details: deploymentQuotaDetails(quota, principal.orgId, application.team_id),
       });
     }
+    const auditId = randomId();
     let created: DeploymentWithNames;
     try {
       created = await insertDeployment(ctx, {
@@ -1114,6 +1163,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         idempotencyKey: key,
         idempotencyHash: hash,
         actorId: principal.userId,
+        metadata: { audit_id: auditId },
         requestId,
         now: Date.now(),
       });
@@ -1125,12 +1175,9 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       release_id: release.id,
       runtime_profile_id: profile.id,
       mode,
-    });
-    const final = await runProvision(ctx, created, principal.userId, requestId);
-    auditSuccess(ctx, request, principal, "deployment.runner.provision", "deployment", final.id, {
-      status: final.status,
-      failure_reason: final.failure_reason,
-    });
+      status: "queued",
+    }, auditId);
+    const final = await runProvision(ctx, created, principal.userId, requestId, auditId);
     return reply.code(201).send(serializeDeployment(final));
   });
 
@@ -1182,18 +1229,20 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const { id } = parseInput(deploymentParams, request.params, "params");
     const current = await requireDeploymentWrite(ctx, request, principal, id);
     await requirePermission(ctx, request, principal, "app.deployment.manage", { type: "deployment", id });
+    requireDeploymentConfirmation(request, id, request.body);
     if (current.status === "stopped") {
       return serializeDeployment(current);
     }
     if (!["queued", "provisioning", "deploying", "running", "degraded"].includes(current.status)) {
       throw conflict("deployment cannot be stopped from its current state", "invalid_state_transition");
     }
-    const final = await runStop(ctx, current, principal.userId, requestIdFor(request));
+    const auditId = randomId();
+    const final = await runStop(ctx, current, principal.userId, requestIdFor(request), auditId);
     auditSuccess(ctx, request, principal, "deployment.stopped", "deployment", id, {
       from_status: current.status,
       status: final.status,
       failure_reason: final.failure_reason,
-    });
+    }, auditId);
     return serializeDeployment(final);
   });
 
@@ -1207,6 +1256,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const application = await findApplication(ctx, principal.orgId, current.app_id);
     if (!application) throw notFound("application not found");
     assertApplicationDeployable(application);
+    requireDeploymentConfirmation(request, id, request.body);
     const body = parseInput(
       z.object({
         release_id: uuid,
@@ -1283,6 +1333,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         details: deploymentQuotaDetails(quota, principal.orgId, current.team_id),
       });
     }
+    const auditId = randomId();
     let created: DeploymentWithNames;
     try {
       created = await insertDeployment(ctx, {
@@ -1298,19 +1349,23 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
         idempotencyHash: hash,
         actorId: principal.userId,
         reason: "rollback",
-        metadata: { rollback_from_deployment_id: current.id, previous_release_id: current.release_id },
+        metadata: {
+          rollback_from_deployment_id: current.id,
+          previous_release_id: current.release_id,
+          audit_id: auditId,
+        },
         requestId,
         now: Date.now(),
       });
     } catch (error) {
       mapRepositoryError(error);
     }
-    const final = await runProvision(ctx, created, principal.userId, requestId);
+    const final = await runProvision(ctx, created, principal.userId, requestId, auditId);
     if (
       ["running", "degraded"].includes(final.status) &&
       ["queued", "provisioning", "deploying", "running", "degraded"].includes(current.status)
     ) {
-      await runStop(ctx, current, principal.userId, requestId);
+      await runStop(ctx, current, principal.userId, requestId, auditId);
     }
     auditSuccess(ctx, request, principal, "deployment.rollback", "deployment", final.id, {
       app_id: current.app_id,
@@ -1319,7 +1374,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       version: release.version,
       status: final.status,
       failure_reason: final.failure_reason,
-    });
+    }, auditId);
     return reply.code(201).send(serializeDeployment(final));
   });
 
@@ -1327,32 +1382,21 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const { id } = parseInput(deploymentParams, request.params, "params");
-    const body = parseInput(
-      z.object({
-        confirm: z.literal(true),
-        confirm_deployment_id: uuid,
-      }),
-      request.body ?? {},
-    );
-    if (body.confirm_deployment_id !== id) {
-      throw new ApiError({
-        code: "validation_failed",
-        message: "confirm_deployment_id must match the deployment id",
-      });
-    }
     const current = await requireDeploymentWrite(ctx, request, principal, id);
     await requirePermission(ctx, request, principal, "app.deployment.manage", { type: "deployment", id });
+    requireDeploymentConfirmation(request, id, request.body);
     if (current.status === "deleted") return serializeDeployment(current);
     if (!["stopped", "failed"].includes(current.status)) {
       throw conflict("deployment must be stopped or failed before deletion", "invalid_state_transition");
     }
     assertRetentionAllowsDelete(current);
-    const final = await runDelete(ctx, current, principal.userId, requestIdFor(request));
+    const auditId = randomId();
+    const final = await runDelete(ctx, current, principal.userId, requestIdFor(request), auditId);
     auditSuccess(ctx, request, principal, "deployment.deleted", "deployment", id, {
       from_status: current.status,
       status: final.status,
       failure_reason: final.failure_reason,
-    });
+    }, auditId);
     return serializeDeployment(final);
   });
 

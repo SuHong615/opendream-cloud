@@ -222,7 +222,6 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/apps/:id/releases" },
   { method: "POST", path: "/api/v1/apps/:id/releases/:releaseId/publish" },
   { method: "POST", path: "/api/v1/apps/:id/releases/:releaseId/deprecate" },
-  { method: "POST", path: "/api/v1/releases/:id/deprecate" },
   { method: "GET", path: "/api/v1/runtime-profiles" },
   { method: "POST", path: "/api/v1/runtime-profiles" },
   { method: "PATCH", path: "/api/v1/runtime-profiles/:id" },

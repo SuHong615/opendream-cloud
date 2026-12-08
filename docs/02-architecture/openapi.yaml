@@ -2325,23 +2325,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/releases/{releaseId}/deprecate:
-    parameters:
-    - {name: releaseId, in: path, required: true, schema: {type: string, format: uuid}}
-    post:
-      tags: [releases]
-      operationId: deprecateRelease
-      summary: Deprecate an application release by release id
-      responses:
-        '200':
-          description: Deprecated release
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ManagedRelease'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/runtime-profiles:
     get:
       tags: [deployments]
@@ -2476,6 +2460,16 @@ paths:
       tags: [deployments]
       operationId: stopDeployment
       summary: Stop a running deployment; repeating a stopped result is idempotent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm, confirm_deployment_id]
+              properties:
+                confirm: {type: boolean, const: true}
+                confirm_deployment_id: {type: string, format: uuid}
       responses:
         '200':
           description: Stopped deployment
@@ -2501,10 +2495,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [release_id]
+              required: [release_id, confirm, confirm_deployment_id]
               properties:
                 release_id: {type: string, format: uuid}
                 runtime_profile_id: {type: string, format: uuid}
+                confirm: {type: boolean, const: true}
+                confirm_deployment_id: {type: string, format: uuid}
       responses:
         '201':
           description: Rollback deployment created

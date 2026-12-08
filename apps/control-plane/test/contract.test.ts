@@ -161,7 +161,6 @@ const M4B2A_OPERATIONS = [
   "POST /api/v1/apps/{}/releases",
   "POST /api/v1/apps/{}/releases/{}/publish",
   "POST /api/v1/apps/{}/releases/{}/deprecate",
-  "POST /api/v1/releases/{}/deprecate",
   "GET /api/v1/runtime-profiles",
   "POST /api/v1/runtime-profiles",
   "PATCH /api/v1/runtime-profiles/{}",

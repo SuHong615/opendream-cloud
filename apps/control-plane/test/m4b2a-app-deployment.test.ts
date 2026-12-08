@@ -160,6 +160,10 @@ async function deploy(
   });
 }
 
+function deploymentConfirmation(id: string): { confirm: true; confirm_deployment_id: string } {
+  return { confirm: true, confirm_deployment_id: id };
+}
+
 function setQuotas(
   orgId: string,
   teamId: string,
@@ -793,16 +797,43 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${source.id}/rollback`,
       headers: { ...headers(admin), "idempotency-key": crypto.randomUUID() },
-      payload: { release_id: releaseV2.id },
+      payload: { release_id: releaseV2.id, ...deploymentConfirmation(source.id) },
     });
     expect(sameReleaseRollback.statusCode).toBe(409);
+
+    const missingStopConfirmation = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${source.id}/stop`,
+      headers: headers(admin),
+      payload: {},
+    });
+    expect(missingStopConfirmation.statusCode).toBe(400);
+    expect((missingStopConfirmation.json() as ErrorBody).error.code).toBe("validation_failed");
+
+    const wrongStopConfirmation = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${source.id}/stop`,
+      headers: headers(admin),
+      payload: { confirm: true, confirm_deployment_id: crypto.randomUUID() },
+    });
+    expect(wrongStopConfirmation.statusCode).toBe(400);
+    expect((wrongStopConfirmation.json() as ErrorBody).error.code).toBe("validation_failed");
+
+    const missingRollbackConfirmation = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${source.id}/rollback`,
+      headers: { ...headers(admin), "idempotency-key": crypto.randomUUID() },
+      payload: { release_id: releaseV1.id },
+    });
+    expect(missingRollbackConfirmation.statusCode).toBe(400);
+    expect((missingRollbackConfirmation.json() as ErrorBody).error.code).toBe("validation_failed");
 
     const rollbackKey = crypto.randomUUID();
     const rollback = await app.inject({
       method: "POST",
       url: `/api/v1/deployments/${source.id}/rollback`,
       headers: { ...headers(admin), "idempotency-key": rollbackKey },
-      payload: { release_id: releaseV1.id },
+      payload: { release_id: releaseV1.id, ...deploymentConfirmation(source.id) },
     });
     expect(rollback.statusCode).toBe(201);
     const rolledBack = rollback.json() as { id: string; status: string; release_id: string; release_version: number };
@@ -821,7 +852,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${source.id}/rollback`,
       headers: { ...headers(admin), "idempotency-key": rollbackKey },
-      payload: { release_id: releaseV1.id },
+      payload: { release_id: releaseV1.id, ...deploymentConfirmation(source.id) },
     });
     expect(rollbackReplay.statusCode).toBe(200);
     expect((rollbackReplay.json() as { id: string }).id).toBe(rolledBack.id);
@@ -830,7 +861,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${source.id}/rollback`,
       headers: { ...headers(admin), "idempotency-key": rollbackKey },
-      payload: { release_id: releaseV2.id },
+      payload: { release_id: releaseV2.id, ...deploymentConfirmation(source.id) },
     });
     expect(rollbackConflict.statusCode).toBe(409);
     expect((rollbackConflict.json() as ErrorBody).error.code).toBe("idempotency_conflict");
@@ -839,7 +870,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${rolledBack.id}/stop`,
       headers: headers(admin),
-      payload: {},
+      payload: deploymentConfirmation(rolledBack.id),
     });
     expect(stopped.statusCode).toBe(200);
     expect((stopped.json() as { status: string }).status).toBe("stopped");
@@ -847,7 +878,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${rolledBack.id}/stop`,
       headers: headers(admin),
-      payload: {},
+      payload: deploymentConfirmation(rolledBack.id),
     });
     expect(stoppedAgain.statusCode).toBe(200);
     expect((stoppedAgain.json() as { status: string }).status).toBe("stopped");
@@ -872,7 +903,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       method: "POST",
       url: `/api/v1/deployments/${rolledBack.id}/stop`,
       headers: headers(admin),
-      payload: {},
+      payload: deploymentConfirmation(rolledBack.id),
     });
     expect(stopDeleted.statusCode).toBe(409);
 
@@ -904,7 +935,14 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
     });
     expect(firstPage.statusCode).toBe(200);
     const firstBody = firstPage.json() as {
-      items: Array<{ seq: number; to_status: string; reason: string | null; actor_id: string | null }>;
+      items: Array<{
+        seq: number;
+        to_status: string;
+        reason: string | null;
+        actor_id: string | null;
+        request_id: string | null;
+        audit_id: string | null;
+      }>;
       next_cursor: string | null;
     };
     expect(firstBody.items.map((item) => item.seq)).toEqual([1, 2]);
@@ -921,7 +959,14 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
     });
     expect(secondPage.statusCode).toBe(200);
     const secondBody = secondPage.json() as {
-      items: Array<{ seq: number; to_status: string; reason: string | null; actor_id: string | null }>;
+      items: Array<{
+        seq: number;
+        to_status: string;
+        reason: string | null;
+        actor_id: string | null;
+        request_id: string | null;
+        audit_id: string | null;
+      }>;
       next_cursor: string | null;
     };
     expect(secondBody.items.map((item) => item.seq)).toEqual([3, 4]);
@@ -936,6 +981,17 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       expect(item.reason).toBeTruthy();
       expect(item.actor_id).toBe(admin.userId);
     }
+
+    const audit = harness.ctx.sqlite
+      .query<{ id: string; request_id: string | null }, [string, string]>(
+        "SELECT id, request_id FROM audit_logs WHERE action = 'deployment.created' AND resource_id = ? AND org_id = ?",
+      )
+      .get(deploymentId, admin.orgId);
+    expect(audit).toBeTruthy();
+    expect(countRows("audit_logs", "action = 'deployment.created' AND resource_id = ?", [deploymentId])).toBe(1);
+    const events = [...firstBody.items, ...secondBody.items];
+    expect(new Set(events.map((item) => item.audit_id))).toEqual(new Set([audit!.id]));
+    expect(new Set(events.map((item) => item.request_id))).toEqual(new Set([audit!.request_id]));
   });
 
   test("M4B2A-ACCESS-TICKET is short-lived and bound to deployment, org and user", async () => {

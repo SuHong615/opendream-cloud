@@ -1073,10 +1073,6 @@
   },
   {
     "method": "POST",
-    "path": "/api/v1/releases/{x}/deprecate"
-  },
-  {
-    "method": "POST",
     "path": "/api/v1/runtime-profiles"
   },
   {
