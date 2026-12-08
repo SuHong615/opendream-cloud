@@ -14,6 +14,8 @@ services:
       - "4000:4000"
     environment:
       NODE_ENV: development
+      # 仅本地/演示；生产必须用 k8s，缺配置 fail-closed，生产拒绝 mock
+      DEPLOYMENT_RUNNER: mock
       HOST: 0.0.0.0
       PORT: "4000"
       # P0-M1: production/dev runs on PostgreSQL. Migrations use the superuser (`test` here);

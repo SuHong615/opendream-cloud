@@ -10,7 +10,7 @@ import {
   staticPermissionsForRole,
   type TenantRole,
 } from "@opendream-cloud/shared/permissions";
-import { NAV, visibleNavigation } from "../lib/navigation";
+import { NAV, NAV_GROUPS, visibleNavigation, visibleNavigationGroups } from "../lib/navigation";
 
 const CONSOLE_ROOT = resolve(import.meta.dir, "..");
 
@@ -77,15 +77,23 @@ describe("console permission-filtered navigation", () => {
     ) as Record<TenantRole, string[]>;
 
     expect(matrix).toEqual({
-      org_admin: ["/workspaces", "/org", "/models", "/skills", "/audit", "/onboarding"],
-      team_admin: ["/workspaces", "/org", "/models", "/skills"],
-      builder: ["/workspaces", "/org", "/models", "/skills"],
-      operator: ["/workspaces", "/org", "/models", "/skills"],
-      viewer: ["/workspaces", "/org", "/skills"],
-      auditor: ["/org", "/skills", "/audit", "/onboarding"],
+      org_admin: ["/apps", "/employees", "/legions", "/workspaces", "/models", "/skills", "/mcp", "/files", "/org", "/audit", "/onboarding", "/deployments"],
+      team_admin: ["/apps", "/employees", "/legions", "/workspaces", "/models", "/skills", "/mcp", "/files", "/org", "/deployments"],
+      builder: ["/apps", "/employees", "/legions", "/workspaces", "/models", "/skills", "/mcp", "/files", "/org"],
+      operator: ["/apps", "/employees", "/legions", "/workspaces", "/models", "/skills", "/mcp", "/files", "/org", "/deployments"],
+      viewer: ["/apps", "/employees", "/legions", "/workspaces", "/skills", "/mcp", "/files", "/org", "/deployments"],
+      auditor: ["/apps", "/employees", "/legions", "/skills", "/mcp", "/files", "/org", "/audit", "/onboarding", "/deployments"],
     });
     expect(NAV.every((item) => item.permissions.length > 0)).toBe(true);
     expect(visibleNavigation([])).toEqual([]);
     expect(visibleNavigation(["unrelated.permission"])).toEqual([]);
+  });
+
+  test("v3.1 navigation uses Work, Studio, Library and Admin groups", () => {
+    expect(NAV_GROUPS.map((group) => group.label)).toEqual(["Work", "Studio", "Library", "Admin"]);
+    const groups = visibleNavigationGroups(staticPermissionsForRole("org_admin"));
+    expect(groups.map((group) => group.id)).toEqual(["work", "studio", "library", "admin"]);
+    expect(groups.find((group) => group.id === "work")?.items.map((item) => item.href)).toEqual(["/apps", "/employees", "/legions"]);
+    expect(groups.find((group) => group.id === "admin")?.items.map((item) => item.href)).toEqual(["/org", "/audit", "/onboarding", "/deployments"]);
   });
 });

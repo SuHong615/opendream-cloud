@@ -9,7 +9,12 @@ import { ROLE_LABEL } from "@opendream-cloud/shared/permissions";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { EmptyState, ErrorState } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { visibleNavigation, type NavIcon, type NavItem } from "@/lib/navigation";
+import {
+  visibleNavigation,
+  visibleNavigationGroups,
+  type NavIcon,
+  type NavItem,
+} from "@/lib/navigation";
 import { isP0Mode, isP0PathAllowed } from "@/lib/p0";
 import type { Me } from "@/lib/types";
 
@@ -22,6 +27,12 @@ function Svg({ children, size = 17 }: { children: ReactNode; size?: number }) {
 }
 
 const NAV_ICONS: Record<NavIcon, ReactNode> = {
+  apps: <Svg><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v4A1.5 1.5 0 0 1 9.5 11h-4A1.5 1.5 0 0 1 4 9.5v-4z" /><path d="M13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 9.5v-4z" /><path d="M4 14.5A1.5 1.5 0 0 1 5.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5v-4z" /><path d="M16 13v7M12.5 16.5h7" /></Svg>,
+  employees: <Svg><circle cx="9" cy="8" r="3" /><path d="M3 20c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8l.8 2.2L20 11l-2.2.8L17 14l-.8-2.2L14 11l2.2-.8L17 8z" /></Svg>,
+  legions: <Svg><circle cx="7" cy="7" r="2.5" /><circle cx="17" cy="7" r="2.5" /><circle cx="12" cy="17" r="2.5" /><path d="M9.5 7h5M8.5 9.2l2.2 5.4M15.5 9.2l-2.2 5.4" /></Svg>,
+  mcp: <Svg><path d="M8 4v5M16 4v5M6 9h12v3a6 6 0 0 1-12 0V9z" /><path d="M12 18v3" /></Svg>,
+  files: <Svg><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" /><path d="M8 13h8M8 16h5" /></Svg>,
+  deployments: <Svg><rect x="4" y="4" width="16" height="6" rx="2" /><rect x="4" y="14" width="16" height="6" rx="2" /><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4" /></Svg>,
   workspaces: <Svg><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></Svg>,
   org: <Svg><circle cx="9" cy="8" r="3" /><path d="M3 20c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M16 8.5a2.5 2.5 0 1 0 0-5M18 20c-.2-2.2-1-3.7-2.4-4.6" /></Svg>,
   models: <Svg><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></Svg>,
@@ -53,6 +64,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [switching, setSwitching] = useState(false);
   const visibleNav = me ? visibleNavigation(me.permissions) : [];
+  const visibleNavGroups = me ? visibleNavigationGroups(me.permissions) : [];
   const current = currentNav(pathname, visibleNav);
   const frozen = isP0Mode() && !isP0PathAllowed(pathname);
 
@@ -165,21 +177,27 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <nav className="oc-scroll flex-1 overflow-y-auto px-2 pb-4" aria-label="主导航">
-        <div className="px-3 pb-1.5 pt-2 text-2xs font-semibold tracking-wider text-fg-tertiary">{!collapsed && "P0 MODULES"}</div>
-        <ul className="space-y-0.5">
-          {visibleNav.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <li key={item.href}>
-                <Link href={item.href} aria-current={active ? "page" : undefined} data-testid={`nav-${item.href.replace("/", "")}`} title={collapsed ? item.label : undefined} className={`group relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors ${active ? "font-medium text-primary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`} style={active ? { background: "var(--oc-primary-subtle)" } : undefined}>
-                  {active && <span aria-hidden="true" className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r" style={{ background: "var(--oc-primary)" }} />}
-                  <span className={active ? "text-primary" : "text-fg-tertiary group-hover:text-fg-secondary"}>{NAV_ICONS[item.icon]}</span>
-                  {!collapsed && <span className="truncate">{item.label}</span>}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        {visibleNavGroups.map((group) => (
+          <section key={group.id} className="pt-2" data-testid={`nav-group-${group.id}`}>
+            <div className="px-3 pb-1.5 text-2xs font-semibold tracking-wider text-fg-tertiary">
+              {collapsed ? <span aria-hidden="true">•</span> : group.label}
+            </div>
+            <ul className="space-y-0.5">
+              {group.items.map((item) => {
+                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <li key={item.href}>
+                    <Link href={item.href} aria-current={active ? "page" : undefined} data-testid={`nav-${item.href.replace("/", "")}`} title={collapsed ? item.label : undefined} className={`group relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors ${active ? "font-medium text-primary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`} style={active ? { background: "var(--oc-primary-subtle)" } : undefined}>
+                      {active && <span aria-hidden="true" className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r" style={{ background: "var(--oc-primary)" }} />}
+                      <span className={active ? "text-primary" : "text-fg-tertiary group-hover:text-fg-secondary"}>{NAV_ICONS[item.icon]}</span>
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
       </nav>
 
       <div className="border-t p-3" style={{ borderColor: "var(--oc-border)" }}>

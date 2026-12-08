@@ -94,7 +94,7 @@ function assertNoLegacyIdentity(text: string) {
 test.describe("P0-M2.5 console acceptance", () => {
   test.beforeEach(() => test.skip(!READY, SKIP));
 
-  test("A1 identity comes only from /me and the navigation is frozen to six modules", async ({ page }) => {
+  test("A1 identity comes only from /me and navigation follows v3.1 permission groups", async ({ page }) => {
     await installBaseApis(page, () => me());
     await page.goto("/workspaces");
 
@@ -104,18 +104,20 @@ test.describe("P0-M2.5 console acceptance", () => {
     await expect(page.getByTestId("active-role")).toHaveText("组织管理员");
     await expect(page.getByTestId("active-plan")).toHaveText("验收套餐 A");
 
-    for (const path of ["workspaces", "org", "models", "skills", "audit", "onboarding"]) {
+    for (const path of ["apps", "employees", "legions", "workspaces", "models", "skills", "mcp", "files", "org", "audit", "onboarding", "deployments"]) {
       await expect(page.getByTestId(`nav-${path}`)).toBeVisible();
     }
-    await expect(page.getByTestId("nav-apps")).toHaveCount(0);
+    for (const group of ["work", "studio", "library", "admin"]) {
+      await expect(page.getByTestId(`nav-group-${group}`)).toBeVisible();
+    }
     await expect(page.getByTestId("nav-workflows")).toHaveCount(0);
-    await expect(page.getByTestId("nav-legions")).toHaveCount(0);
     assertNoLegacyIdentity(await page.locator("body").innerText());
   });
 
   test("A1 401 redirects to login without a demo identity", async ({ page }) => {
     await page.route("**/api/v1/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/auth/config") return json(route, 200, { dev_login: false });
       if (path === "/api/v1/me") return json(route, 401, errorBody(401, "login required"));
       return json(route, 404, errorBody(404, "fixture not found"));
     });
@@ -210,14 +212,14 @@ test.describe("P0-M2.5 console acceptance", () => {
     await expect(page.getByText(/DEV/)).toHaveCount(0);
   });
 
-  test("legacy modules are rewritten to the empty state without mounting writes or mock data", async ({ page }) => {
+  test("legacy v1 descendants remain frozen without mounting writes or mock data", async ({ page }) => {
     const apiPaths: string[] = [];
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith("/api/v1/")) apiPaths.push(path);
     });
     await installBaseApis(page, () => me());
-    await page.goto("/apps");
+    await page.goto("/apps/legacy");
 
     await expect(page.getByTestId("p0-frozen-route")).toBeVisible();
     await expect(page.getByText("该模块暂未开放")).toBeVisible();

@@ -3,59 +3,140 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 suhong
 // Author: suhong
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ApiError, api } from "@/lib/api";
 import { Banner, Button } from "@/components/ui";
-import { mockFallbackAllowed } from "@/lib/p0";
-
-const DEV_LOGIN_ENABLED = mockFallbackAllowed();
 
 const HERO_POINTS = [
-  "4C8G 云端 opencode 工作区，退出不销毁",
-  "企业模型统一接入，密钥不出控制面",
-  "Skill / 评测 / 应用 / MCP 全链路能力",
+  "Work / Studio / Library / Admin 四层业务入口",
+  "Task / Run / Artifact 统一承载任务、执行与交付",
+  "数字员工与数字军团按 P1 规划提供只读空态壳",
 ];
+
+type ConfigStatus = "loading" | "ready" | "error";
+type LoginError = {
+  message: string;
+  code?: string;
+  reason?: string;
+  requestId?: string;
+};
+
+function safeReturnTo(value: string | null): string {
+  return value && value.startsWith("/") && !value.startsWith("//")
+    ? value
+    : "/workspaces";
+}
+
+function friendlyAuthError(code?: string | null, reason?: string | null): string {
+  const key = code || reason;
+  switch (key) {
+    case "domain_not_claimed":
+      return "该邮箱域名尚未被任何组织认领，请联系管理员或使用开发登录";
+    case "org_selection_required":
+      return "该邮箱域名关联多个组织，请联系管理员确认登录组织";
+    case "org_hint_mismatch":
+      return "所选组织与邮箱域名不匹配，请返回登录页重新选择";
+    case "email_unverified":
+      return "企业身份服务返回的邮箱尚未验证，请联系管理员";
+    case "email_missing":
+      return "企业身份服务未返回邮箱，请联系管理员";
+    case "hd_mismatch":
+      return "企业身份服务返回的托管域名与邮箱不一致，请联系管理员";
+    case "membership_inactive":
+      return "你的组织成员身份尚未启用，请联系组织管理员";
+    case "account_inactive":
+      return "当前账号已停用，请联系组织管理员";
+    case "jit_disabled":
+      return "当前组织未开放自动加入，请联系管理员邀请后重试";
+    case "invalid_state":
+      return "登录校验已过期，请重新发起企业 SSO 登录";
+    case "idp_exchange_failed":
+      return "企业身份服务验证失败，请稍后重试或联系管理员";
+    case "sso_unavailable":
+      return "企业单点登录暂不可用，请联系管理员";
+    case "access_denied":
+      return "企业 SSO 登录已取消或未获授权";
+    default:
+      return "登录未完成，请重试或联系管理员";
+  }
+}
 
 function LoginInner() {
   const router = useRouter();
   const params = useSearchParams();
+  const [configStatus, setConfigStatus] = useState<ConfigStatus>("loading");
+  const [configAttempt, setConfigAttempt] = useState(0);
+  const [devLogin, setDevLogin] = useState(false);
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{
-    message: string;
-    reason?: string;
-    requestId?: string;
-  } | null>(null);
+  const [submitError, setSubmitError] = useState<LoginError | null>(null);
   const [offline, setOffline] = useState(false);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!DEV_LOGIN_ENABLED) return;
+  const returnTo = safeReturnTo(params.get("return_to"));
+  const ssoHref = `/api/v1/auth/login?redirect=${encodeURIComponent(returnTo)}`;
+
+  const queryError = useMemo<LoginError | null>(() => {
+    const code = params.get("error");
+    if (!code) return null;
+    const reason = params.get("reason");
+    return {
+      code,
+      message: friendlyAuthError(code, reason),
+      reason: reason ?? undefined,
+      requestId: params.get("request_id") ?? undefined,
+    };
+  }, [params]);
+
+  const error = queryError ?? submitError;
+
+  const loadConfig = useCallback(async () => {
+    setConfigStatus("loading");
+    setDevLogin(false);
+    try {
+      const response = await fetch("/api/v1/auth/config", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("auth config unavailable");
+      const body = (await response.json()) as { dev_login?: unknown };
+      if (typeof body.dev_login !== "boolean") throw new Error("invalid auth config");
+      setDevLogin(body.dev_login);
+      setConfigStatus("ready");
+    } catch {
+      setDevLogin(false);
+      setConfigStatus("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig, configAttempt]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (configStatus !== "ready" || !devLogin) return;
     if (!email.includes("@")) {
-      setError({ message: "请输入正确的企业邮箱" });
+      setSubmitError({ message: "请输入正确的企业邮箱" });
       return;
     }
     setLoading(true);
-    setError(null);
+    setSubmitError(null);
+    setOffline(false);
     try {
       await api.login(email);
-      const returnTo = params.get("return_to");
-      const safe =
-        returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")
-          ? returnTo
-          : "/workspaces";
-      router.push(safe);
+      router.push(returnTo);
     } catch (err) {
       if (err instanceof ApiError) {
         setOffline(err.status === 0 || err.status >= 500 || err.code === "proxy_unavailable");
-        setError({
-          message: err.message,
+        setSubmitError({
+          message: friendlyAuthError(err.code, err.displayReason),
+          code: err.code ?? undefined,
           reason: err.displayReason,
           requestId: err.requestId,
         });
       } else {
-        setError({ message: "登录失败，请稍后重试" });
+        setSubmitError({ message: "登录失败，请稍后重试" });
       }
     } finally {
       setLoading(false);
@@ -77,20 +158,20 @@ function LoginInner() {
         </span>
         <span className="text-sm font-semibold">OpenDream Cloud</span>
         <div className="flex-1" />
-        <span className="text-xs text-fg-tertiary">云端 AI 工程平台</span>
+        <span className="text-xs text-fg-tertiary">企业 AI 工作与交付平台</span>
       </header>
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-10 px-6 py-10 lg:flex-row lg:gap-16">
         <section className="w-full max-w-xl">
-          <div className="oc-eyebrow">OPENDREAM CLOUD</div>
+          <div className="oc-eyebrow">OPENDREAM CLOUD · V3.1</div>
           <h1 className="text-4xl font-semibold leading-[1.2] tracking-tight">
-            给每个工程师
+            从工作任务到可交付 Artifact
             <br />
-            一间随身的 AI 工程云工作室
+            在一个企业控制台完成协作
           </h1>
           <p className="mt-5 max-w-lg text-md text-fg-secondary">
-            打开浏览器就有 4C8G 的云端 opencode：企业模型、Skill、评测、应用与 MCP
-            即取即用，代码与会话长期保留。
+            用 Work、Studio、Library 与 Admin 组织企业 AI 工作：在统一 Task / Run 模型下协作，
+            并将过程与产物沉淀为可追溯的 Artifact。
           </p>
           <ul className="mt-8 space-y-3">
             {HERO_POINTS.map((point) => (
@@ -118,10 +199,10 @@ function LoginInner() {
             }}
           >
             <div className="font-mono text-xs leading-relaxed text-fg-secondary">
-              $ opencode serve
+              Work · Studio · Library · Admin
               <br />
-              <span style={{ color: "var(--oc-success-text)" }}>✓ workspace ready</span>{" "}
-              · 4C8G · persistent PVC
+              <span style={{ color: "var(--oc-success-text)" }}>Task → Run → Artifact</span>
+              {" "}· 组织级权限与审计
             </div>
           </div>
         </section>
@@ -134,14 +215,39 @@ function LoginInner() {
         >
           <h2 className="text-xl font-semibold">登录 OpenDream Cloud</h2>
           <p className="mt-1.5 text-sm text-fg-secondary">
-            {DEV_LOGIN_ENABLED
-              ? "开发环境可使用本地账号；生产环境仅支持企业 SSO。"
-              : "使用企业 SSO 继续；首次登录将按组织策略自动创建工作区。"}
+            使用企业 SSO 进入当前组织。
           </p>
 
-          {DEV_LOGIN_ENABLED && (
+          {configStatus === "loading" && (
+            <p className="mt-6 text-sm text-fg-tertiary" data-testid="auth-config-loading">
+              正在确认登录方式…
+            </p>
+          )}
+
+          {configStatus === "error" && (
+            <div className="mt-6" data-testid="auth-config-error">
+              <Banner tone="warn">
+                无法读取登录配置，开发登录入口已隐藏。企业 SSO 仍可尝试，或重新加载配置。
+              </Banner>
+              <Button
+                type="button"
+                className="mt-3 w-full"
+                onClick={() => setConfigAttempt((attempt) => attempt + 1)}
+                data-testid="auth-config-retry"
+              >
+                重新加载
+              </Button>
+            </div>
+          )}
+
+          {configStatus === "ready" && devLogin && (
             <>
-              <label className="oc-field-label mt-6" htmlFor="email">
+              <div className="mt-5" data-testid="dev-login-notice">
+                <Banner tone="info">
+                  当前控制面已开启开发登录，可使用本地体验账号；生产环境仅显示企业 SSO。
+                </Banner>
+              </div>
+              <label className="oc-field-label mt-5" htmlFor="email">
                 企业邮箱
               </label>
               <input
@@ -150,14 +256,23 @@ function LoginInner() {
                 autoComplete="email"
                 className="oc-input"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(event) => setEmail(event.target.value)}
                 data-testid="login-email"
                 required
                 placeholder="name@company.com"
               />
               <p className="oc-field-hint">
-                仅开发环境显示 dev-login；接口失败时展示 reason 与 request_id。
+                开发登录按运行时 auth config 显示，不会按构建环境推断。
               </p>
+              <Button
+                type="submit"
+                variant="primary"
+                loading={loading}
+                className="mt-5 w-full"
+                data-testid="login-submit"
+              >
+                {loading ? "正在登录…" : "开发登录 / 本地体验"}
+              </Button>
             </>
           )}
 
@@ -172,63 +287,47 @@ function LoginInner() {
               }}
               data-testid="login-error"
             >
-              {error.message}
-              {error.reason && (
-                <div className="mt-1 font-mono text-xs">reason: {error.reason}</div>
-              )}
-              {error.requestId && (
-                <div className="mt-1 font-mono text-xs">
-                  request_id: {error.requestId}
-                </div>
+              <div>{error.message}</div>
+              {(error.reason || error.requestId || error.code) && (
+                <details className="mt-2 text-xs" data-testid="login-error-debug">
+                  <summary className="cursor-pointer select-none">调试信息</summary>
+                  <dl className="mt-2 space-y-1 font-mono">
+                    {error.code && <div><dt className="inline">code: </dt><dd className="inline">{error.code}</dd></div>}
+                    {error.reason && <div><dt className="inline">reason: </dt><dd className="inline">{error.reason}</dd></div>}
+                    {error.requestId && <div><dt className="inline">request_id: </dt><dd className="inline">{error.requestId}</dd></div>}
+                  </dl>
+                </details>
               )}
             </div>
           )}
 
-          {DEV_LOGIN_ENABLED && (
-            <Button
-              type="submit"
-              variant="primary"
-              loading={loading}
-              className="mt-5 w-full"
-              data-testid="login-submit"
-            >
-              {loading ? "正在登录…" : "开发登录 / 本地体验"}
-            </Button>
+          {offline && (
+            <div className="mt-4" data-testid="login-offline">
+              <Banner tone="warn">
+                控制面服务暂不可用，请稍后重试。开发登录入口不会伪造会话或示例身份。
+              </Banner>
+              <Button
+                type="button"
+                className="mt-3 w-full"
+                onClick={() => window.location.reload()}
+                data-testid="login-retry"
+              >
+                重试
+              </Button>
+            </div>
           )}
 
           <a
-            href="/api/v1/auth/login"
-            className={`oc-btn w-full justify-center ${DEV_LOGIN_ENABLED ? "mt-3" : "mt-6"}`}
+            href={ssoHref}
+            className={`oc-btn w-full justify-center ${configStatus === "ready" && devLogin ? "mt-3" : "mt-6"}`}
             data-testid="login-sso"
           >
             企业 SSO 登录（OIDC）
           </a>
 
-          {offline && (
-            <div className="mt-4" data-testid="login-offline">
-              <Banner tone="warn">
-                {DEV_LOGIN_ENABLED
-                  ? "控制面服务暂不可用。可以稍后重试，或先进入开发演示控制台查看界面。"
-                  : "控制面服务暂不可用，请稍后重试。生产环境不会加载示例身份或示例数据。"}
-              </Banner>
-              {DEV_LOGIN_ENABLED ? (
-                <a
-                  href="/workspaces"
-                  className="oc-btn mt-3 w-full"
-                  data-testid="login-demo-link"
-                >
-                  进入开发演示控制台（示例数据）
-                </a>
-              ) : (
-                <Button type="button" className="mt-3 w-full" onClick={() => window.location.reload()} data-testid="login-retry">
-                  重试
-                </Button>
-              )}
-            </div>
-          )}
-
           <p className="mt-5 text-xs leading-relaxed text-fg-tertiary">
-            登录即表示同意《服务条款》《隐私政策》。关闭浏览器不会销毁工作区。
+            数字员工、数字军团、MCP 与文件空间当前展示 P1 规划空态，不代表相关写能力已上线。
+            登录即表示同意《服务条款》和《隐私政策》；关闭浏览器不会销毁工作区。
           </p>
         </form>
       </main>

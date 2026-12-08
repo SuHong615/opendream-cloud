@@ -167,7 +167,7 @@ export default function WorkspacesPage() {
           <div className="mt-8">
             <EmptyState
               title="还没有云端工作区"
-              description="登录后会自动创建一个 4C8G 工作区；也可以现在手动创建。创建通常需要 30–90 秒。"
+              description="新组织创建者会自动获得默认 Team 的一条 active Workspace 权益；当前账号尚未创建工作区。点击下方按钮创建，通常需要 30–90 秒。"
               action={
                 <Button
                   variant="primary"

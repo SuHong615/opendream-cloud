@@ -44,6 +44,7 @@ import type {
   DhSession,
   DhVoice,
 } from "@/lib/digital-human-types";
+import type { AppCenterApp, DeploymentRecord } from "@/lib/app-deployment-types";
 import type {
   EvalDataset,
   EvalEvaluator,
@@ -361,6 +362,18 @@ export const api = {
   },
 
   /** ---------------------------------------------------------------- apps */
+  async listAppCenterApps() {
+    return request<{ items: AppCenterApp[]; next_cursor?: string | null }>(
+      `${base}/apps?scope=studio`,
+    );
+  },
+
+  async listDeployments() {
+    return request<{ items: DeploymentRecord[]; next_cursor?: string | null }>(
+      `${base}/deployments?limit=100`,
+    );
+  },
+
   listApps() {
     return request<{ items: AppSummary[]; next_cursor?: string | null }>(
       `${base}/apps`,
