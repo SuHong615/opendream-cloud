@@ -29,6 +29,10 @@ export function mockFallbackAllowed(env?: Pick<P0Environment, "NODE_ENV">): bool
 }
 
 export const P0_MODULE_PATHS = [
+  "/work",
+  "/studio",
+  "/admin",
+  "/library",
   "/workspaces",
   "/org",
   "/org/teams",
