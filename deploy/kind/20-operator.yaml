@@ -16,6 +16,18 @@ rules:
   - apiGroups: ["workspace.opencode.cloud"]
     resources: ["opencodeworkspaces/finalizers"]
     verbs: ["update"]
+  - apiGroups: ["workspace.opencode.cloud"]
+    resources: ["opencodedeployments"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["workspace.opencode.cloud"]
+    resources: ["opencodedeployments/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["workspace.opencode.cloud"]
+    resources: ["opencodedeployments/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -23,7 +35,7 @@ rules:
     resources: ["namespaces"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
   - apiGroups: [""]
-    resources: ["persistentvolumeclaims", "resourcequotas", "limitranges", "serviceaccounts", "services", "secrets", "events"]
+    resources: ["pods", "persistentvolumeclaims", "resourcequotas", "limitranges", "serviceaccounts", "services", "secrets", "events"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles", "rolebindings"]
@@ -64,6 +76,7 @@ spec:
           args: ["--leader-elect=true", "--metrics-bind-address=:8080", "--health-probe-bind-address=:8081"]
           env:
             - { name: WORKSPACE_DOMAIN, value: example.com }
+            - { name: DEPLOYMENT_STORAGE_CLASS, value: opencode-essd }
           ports:
             - { name: metrics, containerPort: 8080 }
             - { name: health, containerPort: 8081 }

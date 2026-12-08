@@ -25,6 +25,61 @@ spec:
     reclaimPolicy: retain
   desiredState: running
 ---
+apiVersion: workspace.opencode.cloud/v1alpha1
+kind: OpenCodeDeployment
+metadata:
+  name: app-demo-shared
+  namespace: opencode-tenant-org-demo
+  labels:
+    app.kubernetes.io/name: opencode-deployment
+    app.kubernetes.io/managed-by: workspace-operator
+    opendream.cloud/org-id: org-demo
+    opendream.cloud/team-id: team-demo
+    opendream.cloud/deployment-id: app-demo-shared
+spec:
+  orgId: org-demo
+  teamId: team-demo
+  deploymentId: app-demo-shared
+  releaseId: release-demo-shared
+  mode: shared
+  runtime:
+    image: opendream-cloud/app-demo:0.1.0
+    cpu: "1"
+    memory: 2Gi
+    port: 3000
+  retentionPolicy:
+    pvcRetainDays: 0
+  netpolProfile: shared-default
+  desiredState: running
+---
+apiVersion: workspace.opencode.cloud/v1alpha1
+kind: OpenCodeDeployment
+metadata:
+  name: app-demo-dedicated
+  namespace: opencode-tenant-org-demo
+  labels:
+    app.kubernetes.io/name: opencode-deployment
+    app.kubernetes.io/managed-by: workspace-operator
+    opendream.cloud/org-id: org-demo
+    opendream.cloud/team-id: team-demo
+    opendream.cloud/deployment-id: app-demo-dedicated
+spec:
+  orgId: org-demo
+  teamId: team-demo
+  deploymentId: app-demo-dedicated
+  releaseId: release-demo-dedicated
+  mode: dedicated
+  runtime:
+    image: opendream-cloud/app-demo:0.1.0
+    cpu: "1"
+    memory: 2Gi
+    port: 3000
+    storageSize: 5Gi
+  retentionPolicy:
+    pvcRetainDays: 7
+  netpolProfile: dedicated-default
+  desiredState: running
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
