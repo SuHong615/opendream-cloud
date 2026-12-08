@@ -248,6 +248,113 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     expect(items.every((item) => item.org_id === tenantA.orgId)).toBe(true);
   });
 
+  test("P0-M4b2a application traffic is isolated by tenant and team under FORCE RLS", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const createTeam = async (name: string): Promise<string> => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/teams",
+        headers: headers(tenantA),
+        payload: { name: `${name}-${suffix}` },
+      });
+      expect(response.statusCode).toBe(201);
+      return (response.json() as { id: string }).id;
+    };
+    const allowedTeamId = await createTeam("m4b2a-allowed");
+    const deniedTeamId = await createTeam("m4b2a-denied");
+    const builderEmail = `pg-m4b2a-builder-${suffix}@example.com`;
+    const invited = await app.inject({
+      method: "POST",
+      url: "/api/v1/organizations/current/members",
+      headers: headers(tenantA),
+      payload: { email: builderEmail, role: "builder" },
+    });
+    expect(invited.statusCode).toBe(201);
+    const added = await app.inject({
+      method: "POST",
+      url: `/api/v1/teams/${allowedTeamId}/members`,
+      headers: headers(tenantA),
+      payload: { email: builderEmail, role: "member" },
+    });
+    expect(added.statusCode).toBe(201);
+    const builder = await devLogin(app, builderEmail);
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/apps",
+      headers: headers(tenantA),
+      payload: {
+        team_id: deniedTeamId,
+        name: `PG isolation ${suffix}`,
+        visibility: "team",
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const appId = (created.json() as { id: string }).id;
+
+    const crossTeam = await app.inject({
+      method: "GET",
+      url: `/api/v1/apps/${appId}`,
+      headers: { cookie: builder.cookie },
+    });
+    expect(crossTeam.statusCode).toBe(403);
+    expect((crossTeam.json() as { error: { code: string } }).error.code).toBe("forbidden");
+
+    const crossTenant = await app.inject({
+      method: "GET",
+      url: `/api/v1/apps/${appId}`,
+      headers: { cookie: tenantB.cookie },
+    });
+    expect(crossTenant.statusCode).toBe(404);
+
+    const rows = await admin(async (client) => {
+      const owned = await client.query<{ org_id: string; team_id: string }>(
+        "SELECT org_id, team_id FROM applications WHERE org_id = $1 AND id = $2",
+        [tenantA.orgId, appId],
+      );
+      const foreign = await client.query<{ id: string }>(
+        "SELECT id FROM applications WHERE org_id = $1 AND id = $2",
+        [tenantB.orgId, appId],
+      );
+      return { owned: owned.rows, foreign: foreign.rows };
+    });
+    expect(rows.owned).toEqual([{ org_id: tenantA.orgId, team_id: deniedTeamId }]);
+    expect(rows.foreign).toEqual([]);
+
+    const scoped = new Client({ connectionString: appUrl! });
+    await scoped.connect();
+    try {
+      await scoped.query("BEGIN");
+      await scoped.query("SELECT set_config('app.org_id', $1, true)", [tenantB.orgId]);
+      const hidden = await scoped.query<{ id: string }>(
+        "SELECT id FROM applications WHERE org_id = $1 AND id = $2",
+        [tenantA.orgId, appId],
+      );
+      expect(hidden.rowCount).toBe(0);
+      await scoped.query("COMMIT");
+
+      await scoped.query("BEGIN");
+      await scoped.query("SELECT set_config('app.org_id', $1, true)", [tenantA.orgId]);
+      const visible = await scoped.query<{ id: string }>(
+        "SELECT id FROM applications WHERE org_id = $1 AND id = $2",
+        [tenantA.orgId, appId],
+      );
+      expect(visible.rows).toEqual([{ id: appId }]);
+      await scoped.query("COMMIT");
+    } finally {
+      await scoped.end();
+    }
+
+    await Bun.sleep(150);
+    const audits = await admin(async (client) => {
+      const result = await client.query<{ c: number }>(
+        "SELECT COUNT(*)::int AS c FROM audit_logs WHERE org_id = $1 AND action = 'authz.denied' AND outcome = 'denied' AND resource_id = $2",
+        [tenantA.orgId, appId],
+      );
+      return result.rows[0]?.c ?? 0;
+    });
+    expect(audits).toBeGreaterThanOrEqual(1);
+  });
   test("OIDC domain mapping + JIT runs under RLS and identity-level users policy", async () => {
     const address = `pg-jit-${crypto.randomUUID().slice(0, 6)}@${jitDomain}`;
     const cookie = await mockOidcLogin(address);
