@@ -1,10 +1,9 @@
 # Build context: repo root
 FROM docker.m.daocloud.io/oven/bun:1.4.4
 ARG SERVICE=skill-center
-WORKDIR /work
-COPY packages/shared ./packages/shared
-COPY services/${SERVICE} ./services/${SERVICE}
-WORKDIR /work/services/${SERVICE}
+WORKDIR /app
+COPY . .
 RUN bun install --production --registry https://registry.npmmirror.com
+WORKDIR /app/services/${SERVICE}
 ENV NODE_ENV=development HOST=0.0.0.0
 CMD ["bun", "src/server.ts"]
