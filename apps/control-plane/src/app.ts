@@ -29,6 +29,7 @@ import { registerModelRoutes } from "./routes/models";
 import { registerMcpRoutes } from "./routes/mcp";
 import { registerAppRoutes } from "./routes/apps";
 import { registerApplicationDeploymentRoutes } from "./routes/app-deployment";
+import { registerTaskRoutes } from "./routes/tasks";
 import { registerWorkflowDigitalHumanRoutes } from "./routes/workflow-dh";
 import { registerM5Routes } from "./routes/m5";
 import { registerAgentWorkforceRoutes } from "./routes/workforce";
@@ -238,6 +239,14 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/app-entitlements/:id/approve" },
   { method: "POST", path: "/api/v1/app-entitlements/:id/reject" },
   { method: "POST", path: "/api/v1/app-entitlements/:id/revoke" },
+  // P1 Task / Run / Artifact control plane
+  { method: "POST", path: "/api/v1/tasks" },
+  { method: "GET", path: "/api/v1/tasks" },
+  { method: "GET", path: "/api/v1/tasks/:id" },
+  { method: "POST", path: "/api/v1/tasks/:id/cancel" },
+  { method: "POST", path: "/internal/tasks/:id/runs" },
+  { method: "POST", path: "/internal/runs/:id/status" },
+  { method: "POST", path: "/internal/runs/:id/artifacts" },
   { method: "GET", path: "/api/v1/workspace-entitlements" },
   { method: "POST", path: "/api/v1/workspace-entitlements" },
   { method: "GET", path: "/api/v1/workspace-entitlements/me" },
@@ -445,6 +454,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerModelRoutes(app, ctx);
   registerMcpRoutes(app, ctx);
   registerApplicationDeploymentRoutes(app, ctx);
+  registerTaskRoutes(app, ctx);
   registerAppRoutes(app, ctx);
   registerWorkflowDigitalHumanRoutes(app, ctx);
   registerM5Routes(app, ctx);

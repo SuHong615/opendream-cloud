@@ -179,6 +179,16 @@ const M4B2A_OPERATIONS = [
   "POST /api/v1/app-entitlements/{}/revoke",
 ] as const;
 
+const P1_TASK_OPERATIONS = [
+  "POST /api/v1/tasks",
+  "GET /api/v1/tasks",
+  "GET /api/v1/tasks/{}",
+  "POST /api/v1/tasks/{}/cancel",
+  "POST /internal/tasks/{}/runs",
+  "POST /internal/runs/{}/status",
+  "POST /internal/runs/{}/artifacts",
+] as const;
+
 describe("contract", () => {
   test("CONTRACT-01 implemented method paths appear in OpenAPI", () => {
     expect(openapiOperations.size).toBeGreaterThan(70);
@@ -214,7 +224,7 @@ describe("contract", () => {
     expect(body.next_cursor === null || typeof body.next_cursor === "string").toBe(true);
   });
 
-  test("CONTRACT-04 critical routes and all M4b2a methods exist", () => {
+  test("CONTRACT-04 critical routes and all M4b2a/P1 task methods exist", () => {
     const registered = new Set(
       REGISTERED_ROUTES.map((route) => `${route.method} ${toOpenApiPath(route.path)}`),
     );

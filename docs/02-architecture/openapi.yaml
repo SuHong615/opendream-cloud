@@ -6494,6 +6494,173 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
       x-v3-target: true
+  /api/v1/tasks:
+    post:
+      tags: [tasks]
+      operationId: createTask
+      summary: Create a task bound to the current running deployment release
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTaskRequest'}
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Task'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      summary: List tasks visible to the caller
+      parameters:
+        - {name: state, in: query, schema: {$ref: '#/components/schemas/TaskState'}}
+        - {name: app_id, in: query, schema: {type: string, format: uuid}}
+        - {name: deployment_id, in: query, schema: {type: string, format: uuid}}
+        - {name: team_id, in: query, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Task page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/tasks/{id}:
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: Read a task with its runs, artifacts and append-only events
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Task detail
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskDetail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/tasks/{id}/cancel:
+    post:
+      tags: [tasks]
+      operationId: cancelTask
+      summary: Cancel a queued or running task idempotently
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Cancelled task and runs
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskCancelResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /internal/tasks/{id}/runs:
+    post:
+      tags: [tasks]
+      operationId: createTaskRun
+      summary: Runtime callback that creates a queued run for a task
+      security: [{internalServiceToken: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTaskRunRequest'}
+      responses:
+        '201':
+          description: Run created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskRun'}
+        '200':
+          description: Idempotent replay
+          headers:
+            Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /internal/runs/{id}/status:
+    post:
+      tags: [tasks]
+      operationId: updateTaskRunStatus
+      summary: Runtime callback for a run state transition
+      security: [{internalServiceToken: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TaskRunStatusRequest'}
+      responses:
+        '200':
+          description: Run status accepted or replayed
+          headers:
+            Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskRunStatusResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /internal/runs/{id}/artifacts:
+    post:
+      tags: [tasks]
+      operationId: createTaskArtifact
+      summary: Runtime callback that records an immutable task artifact
+      security: [{internalServiceToken: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTaskArtifactRequest'}
+      responses:
+        '201':
+          description: Artifact recorded
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskArtifact'}
+        '200':
+          description: Idempotent replay
+          headers:
+            Idempotency-Replayed: {schema: {type: string, enum: ['true']}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskArtifact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
 components:
   securitySchemes:
     sessionCookie:
@@ -6506,6 +6673,11 @@ components:
       scheme: bearer
       bearerFormat: ock
       description: 平台 API Key，形如 `ock_<random>`；仅创建时返回明文
+    internalServiceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: service-token
+      description: Internal runtime service bearer token configured by INTERNAL_SERVICE_TOKEN
   parameters:
     OrgId:
       name: orgId
@@ -6712,6 +6884,143 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    TaskState:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+    Task:
+      type: object
+      required: [id, org_id, team_id, app_id, deployment_id, release_id, created_by, state, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        release_id: {type: string, format: uuid}
+        created_by: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/TaskState'}
+        input: {type: object, additionalProperties: true}
+        request_id: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    TaskRun:
+      type: object
+      required: [id, org_id, task_id, release_id, state, usage, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        release_id: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/TaskState'}
+        started_at: {type: [string, 'null'], format: date-time}
+        ended_at: {type: [string, 'null'], format: date-time}
+        usage: {type: object, additionalProperties: true}
+        error: {type: [string, 'null']}
+        request_id: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    TaskArtifact:
+      type: object
+      required: [id, run_id, task_id, org_id, kind, sha256, size, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        kind: {type: string}
+        storage_ref: {type: string}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        size: {type: integer, minimum: 0}
+        created_at: {type: string, format: date-time}
+    TaskEvent:
+      type: object
+      required: [id, org_id, task_id, state, actor, metadata, at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        run_id: {type: [string, 'null'], format: uuid}
+        state: {$ref: '#/components/schemas/TaskState'}
+        reason: {type: [string, 'null']}
+        actor:
+          type: object
+          required: [type]
+          properties:
+            type: {type: string, enum: [user, service, system]}
+            id: {type: [string, 'null']}
+        metadata: {type: object, additionalProperties: true}
+        at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+    CreateTaskRequest:
+      type: object
+      properties:
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        input: {type: object, additionalProperties: true}
+      oneOf:
+        - required: [app_id]
+        - required: [deployment_id]
+    TaskList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Task'}
+        next_cursor: {type: [string, 'null']}
+    TaskDetail:
+      allOf:
+        - $ref: '#/components/schemas/Task'
+        - type: object
+          required: [runs, artifacts, events]
+          properties:
+            runs:
+              type: array
+              items: {$ref: '#/components/schemas/TaskRun'}
+            artifacts:
+              type: array
+              items: {$ref: '#/components/schemas/TaskArtifact'}
+            events:
+              type: array
+              items: {$ref: '#/components/schemas/TaskEvent'}
+    TaskCancelResult:
+      allOf:
+        - $ref: '#/components/schemas/Task'
+        - type: object
+          required: [runs, cancelled]
+          properties:
+            runs:
+              type: array
+              items: {$ref: '#/components/schemas/TaskRun'}
+            cancelled: {type: boolean}
+    CreateTaskRunRequest:
+      type: object
+      additionalProperties: true
+    TaskRunStatusRequest:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [running, succeeded, failed, cancelled]}
+        usage: {type: object, additionalProperties: true}
+        error: {type: [string, 'null'], maxLength: 4000}
+        started_at: {type: [integer, 'null'], minimum: 0}
+        ended_at: {type: [integer, 'null'], minimum: 0}
+    TaskRunStatusResult:
+      type: object
+      required: [run, task_state, replayed]
+      properties:
+        run: {$ref: '#/components/schemas/TaskRun'}
+        task_state: {$ref: '#/components/schemas/TaskState'}
+        replayed: {type: boolean}
+    CreateTaskArtifactRequest:
+      type: object
+      required: [kind, storage_ref, sha256, size]
+      properties:
+        kind: {type: string, minLength: 1, maxLength: 100}
+        storage_ref: {type: string, minLength: 1, maxLength: 1000}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        size: {type: integer, minimum: 0}
     ErrorCode:
       type: string
       description: '稳定的**通用**错误分类（两层错误模型的第一层）：客户端按 `code` 做统一处理（重试/跳转/提示）。
@@ -6805,6 +7114,8 @@ components:
       - wf_human_task_expired
       - wf_script_denied
       - wf_compensation_failed
+      - deployment_not_running
+      - task_quota_exceeded
     Error:
       type: object
       required:
