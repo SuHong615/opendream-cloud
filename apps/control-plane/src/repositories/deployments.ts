@@ -384,3 +384,28 @@ export async function listDeploymentEvents(
   const items = more ? rows.slice(0, limit) : rows;
   return { rows: items, nextCursor: more ? String(items[items.length - 1]!.seq) : null };
 }
+
+
+/**
+ * Persist an observed runner access URL without changing deployment state.
+ * Access-ticket lookups may learn the real entrypoint between lifecycle
+ * transitions, so the URL must be durable for subsequent reads.
+ */
+export async function updateDeploymentURL(
+  ctx: AppContext,
+  input: { orgId: string; deploymentId: string; url: string; actorId?: string; now: number },
+): Promise<boolean> {
+  return ctx.dbPort.withTenant(
+    input.orgId,
+    async (tx) => {
+      const result = await tx.run(
+        `UPDATE deployments
+            SET url = ?, updated_at = ?
+          WHERE org_id = ? AND id = ? AND status <> 'deleted'`,
+        [input.url, input.now, input.orgId, input.deploymentId],
+      );
+      return result.changes === 1;
+    },
+    { userId: input.actorId },
+  );
+}

@@ -182,7 +182,13 @@ func (in *OpencodeWorkspaceList) DeepCopyObject() runtime.Object {
 
 // AddToScheme 注册类型到 scheme。
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(SchemeGroupVersion, &OpencodeWorkspace{}, &OpencodeWorkspaceList{})
+	s.AddKnownTypes(
+		SchemeGroupVersion,
+		&OpencodeWorkspace{},
+		&OpencodeWorkspaceList{},
+		&OpenCodeDeployment{},
+		&OpenCodeDeploymentList{},
+	)
 	metav1.AddToGroupVersion(s, SchemeGroupVersion)
 	return nil
 }

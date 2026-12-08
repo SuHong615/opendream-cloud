@@ -19,6 +19,7 @@ controlPlane:
   env:
     DESTROY_COOLDOWN_MIN: "5"
     PROVISIONER: "k8s"
+    DEPLOYMENT_RUNNER: "k8s"
     # Secure defaults. values-dev.yaml is the only Helm overlay allowed to enable these.
     ALLOW_DEV_LOGIN: "0"
     OIDC_MOCK: "0"
@@ -87,6 +88,7 @@ quota:
     cpu: "12"
     memory: 24Gi
     pvcs: 4
+    deployments: 20
     storage: 80Gi
   app:
     cpu: "300"

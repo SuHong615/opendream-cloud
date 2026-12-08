@@ -16,6 +16,7 @@ spec:
     persistentvolumeclaims: {{ .Values.quota.workspace.pvcs | quote }}
     requests.storage: {{ .Values.quota.workspace.storage | quote }}
     count/opencodeworkspaces.workspace.opencode.cloud: {{ .Values.quota.workspace.pvcs | quote }}
+    count/opencodedeployments.workspace.opencode.cloud: {{ .Values.quota.workspace.deployments | quote }}
 ---
 apiVersion: v1
 kind: ResourceQuota
