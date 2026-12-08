@@ -95,6 +95,8 @@ export const ERROR_REASONS = [
   "duplicate_release_content",
   "application_not_deployable",
   "retention_active",
+  "deployment_not_running",
+  "task_quota_exceeded",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 

@@ -115,6 +115,11 @@ export const ORG_ADMIN_PERMISSIONS = [
   "workspace.entitlement.revoke",
   "workspace.entitlement.always_on",
   "quota.manage",
+  "work.task.read",
+  "work.task.create",
+  "work.task.cancel",
+  "work.artifact.read",
+  "work.artifact.share",
 ] as const;
 
 export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> = {
@@ -167,6 +172,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "approval.read",
     "approval.decide",
     "capability.manage",
+    "work.task.read",
+    "work.task.create",
+    "work.task.cancel",
+    "work.artifact.read",
+    "work.artifact.share",
   ],
   builder: [
     "org.read",
@@ -197,6 +207,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "capability.use",
     "workspace.entitlement.read.self",
     "workspace.entitlement.apply",
+    "work.task.read",
+    "work.task.create",
+    "work.task.cancel",
+    "work.artifact.read",
+    "work.artifact.share",
   ],
   operator: [
     "org.read",
@@ -232,6 +247,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "app.deployment.read",
     "usage.read.self",
     "capability.read",
+    "work.task.read",
+    "work.task.create",
+    "work.task.cancel",
+    "work.artifact.read",
   ],
   auditor: [
     "org.read",
@@ -246,6 +265,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "app.entitlement.read",
     "approval.read",
     "capability.read",
+    "work.task.read",
+    "work.artifact.read",
   ],
 };
 
