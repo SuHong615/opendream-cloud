@@ -278,6 +278,7 @@ afterAll(async () => {
     await client.query("DELETE FROM task_artifacts WHERE org_id = ANY($1::text[])", [[tenantA, tenantB]]);
     await client.query("DELETE FROM task_runs WHERE org_id = ANY($1::text[])", [[tenantA, tenantB]]);
     await client.query("DELETE FROM tasks WHERE org_id = ANY($1::text[])", [[tenantA, tenantB]]);
-    await client.query("DELETE FROM orgs WHERE id = ANY($1::text[])", [[tenantA, tenantB]]);
+    // Keep the randomized tenant fixtures. PostgreSQL Releases are append-only, so
+    // deleting orgs would cascade into the immutable release guard. CI databases are ephemeral.
   });
 });

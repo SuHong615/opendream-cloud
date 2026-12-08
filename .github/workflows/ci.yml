@@ -71,7 +71,7 @@ jobs:
 
       - name: Control-plane PostgreSQL RLS / backfill / app-under-RLS
         working-directory: apps/control-plane
-        run: bun test test/pg-tenant-isolation.test.ts test/pg-app.test.ts test/postgres-schema.test.ts
+        run: bun test test/pg-tenant-isolation.test.ts test/pg-app.test.ts test/postgres-schema.test.ts test/p1-task-run-artifact-pg.test.ts
 
       - name: Control-plane coverage
         working-directory: apps/control-plane
