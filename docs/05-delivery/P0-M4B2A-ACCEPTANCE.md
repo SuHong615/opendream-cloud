@@ -4,7 +4,7 @@
 - 基线：`origin/main@5eb9199`
 - 迁移：PostgreSQL `0020_p0_m4b2a_app_deployment.sql`，SQLite `0018_p0_m4b2a_app_deployment.sql`
 - 编号原因：main 已到 PG 0018 / SQLite 0016，M4b1 占用 PG 0019 / SQLite 0017，因此本任务顺延到 PG 0020 / SQLite 0018。
-- 结论：**候选阻断**。D3、E7 的 Task 侧能力不在本工作树可用；C4、F1、F4、F5 未完全验证。其余实现项通过本地契约、权限、状态机、Deployment gate 与 API 测试。
+- 结论：**候选不通过**。D3、E7 的 Task 侧能力不在本工作树可用，属于阻断；C4、F5 未完全验证。F1 已由 GitHub CI 的真实 PostgreSQL 16 验证，F4 已取得实现提交的全绿 CI。其余实现项通过本地契约、权限、状态机、Deployment gate 与 API 测试。
 
 ## 39 项逐条结果
 
@@ -43,10 +43,10 @@
 | E8 | 通过 | `DeploymentRunner` 定义 provision/reconcile/stop/delete/status；control-plane 为事实源。未配置与 K8s 占位均立即 failed，不自动 running。 |
 | E9 | 通过 | Mock 必须显式 `DEPLOYMENT_RUNNER=mock`，生产启动和选择器均拒绝 mock，无降级路径。 |
 | E10 | 通过 | 未建 Pod/PVC/NetworkPolicy 对象表或裸 Pod CRUD；K8s runner 明确未实现，dedicated runtime 留给 M4b2b。 |
-| F1 | 未验证 | `pg-app.test.ts` 已有 M4b2a FORCE RLS、跨团队 403、跨租户 404、显式 org 查询和 audit 断言；本机未设 `TEST_POSTGRES_URL`，30 个 PG 用例跳过，需 PR CI PostgreSQL 16 验证。 |
+| F1 | 通过 | GitHub CI 的真实 PostgreSQL 16 作业全绿，执行了 FORCE RLS、显式 org 查询、跨团队 403、跨租户 404 与 audit 断言；`P0-M4b2a application traffic is isolated by tenant and team under FORCE RLS` 在 `07d718b` 重跑中通过。 |
 | F2 | 通过 | 非占位 `CONTRACT-01/04` 检查 OpenAPI 与实现一致；全部 M4b2a 方法/路径存在于注册路由、OpenAPI 和 impl-routes 快照。 |
-| F3 | 通过 | 本机 control-plane typecheck、workspace typecheck、lint、test、test:all 均退出 0；M4b2a 文件 14/14 通过。 |
-| F4 | 未验证 | 尚无 GitHub CI run；PR 创建后必须以 PR head 的 CI 结果补证 run URL、head SHA 和 conclusion。 |
+| F3 | 通过 | 本机 control-plane typecheck、workspace typecheck、lint、test、test:all 均退出 0；M4b2a 文件 15/15 通过，292 个断言。 |
+| F4 | 通过 | 实现 head `07d718bc4972c5a07c9472e27c28668ff5098332` 的 CI 最终 conclusion=success：https://github.com/SuHong615/opendream-cloud/actions/runs/47972283416 （attempt 2，全部 20 个步骤通过；attempt 1 仅既有 workspace idle 时序用例抖动，M4b2a PG 用例两次均通过）。 |
 | F5 | 未验证 | diff 未修改 `apps/console` 或 M5 写入口，但未启动 UI 验证真实空态/冻结面。 |
 | F6 | 通过 | 本文件按 39 项完整记录；因 D3、E7 阻断，候选整体不能判通过。 |
 
@@ -88,12 +88,12 @@ bun run --cwd apps/control-plane typecheck  PASS
 bun run typecheck                          PASS
 bun run lint                               PASS
 bun run test                               156 pass, 3 skip, 0 fail, 856 expectations, 26 files
-bun run test:all                           342 pass, 30 skip, 0 fail, 2393 expectations, 63 files
+bun run test:all                           343 pass, 30 skip, 0 fail, 2399 expectations, 63 files
 bun test apps/control-plane/test/m4b2a-app-deployment.test.ts
-                                            14 pass, 0 fail, 286 expectations
+                                            15 pass, 0 fail, 292 expectations
 ```
 
-本机未设置 `TEST_POSTGRES_URL`，所以 `test:all` 跳过 30 个 PG 用例。`.github/workflows/ci.yml` 启动 PostgreSQL 16 并设置该变量，CI 运行 `bun test test/pg-tenant-isolation.test.ts test/pg-app.test.ts test/postgres-schema.test.ts`。
+本机未设置 `TEST_POSTGRES_URL`，所以 `test:all` 跳过 30 个 PG 用例。`.github/workflows/ci.yml` 启动 PostgreSQL 16 并设置该变量；实现 head `07d718b` 的 CI attempt 2 全绿，其中 `Control-plane PostgreSQL RLS / backfill / app-under-RLS` 与 `Control-plane coverage` 两个真实 PG 作业均通过。
 
 ## 与冻结基线/任务偏差
 
