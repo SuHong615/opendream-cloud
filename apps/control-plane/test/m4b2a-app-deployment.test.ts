@@ -369,6 +369,7 @@ describe("P0-M4b2a application and release control plane", () => {
     const draftA = await createApp(admin, teamA, { name: "Draft A", visibility: "team" });
     const appB = await createApp(admin, teamB, { name: "Visible B", visibility: "team" });
     await advanceAppTo(admin, appA.id, "live");
+    await createRelease(admin, appA.id);
     await advanceAppTo(admin, appB.id, "released");
 
     const builderList = await app.inject({ method: "GET", url: "/api/v1/apps?scope=studio", headers: { cookie: builder.cookie } });
