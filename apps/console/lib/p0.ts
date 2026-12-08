@@ -29,10 +29,6 @@ export function mockFallbackAllowed(env?: Pick<P0Environment, "NODE_ENV">): bool
 }
 
 export const P0_MODULE_PATHS = [
-  "/work",
-  "/studio",
-  "/admin",
-  "/library",
   "/workspaces",
   "/org",
   "/org/teams",
@@ -49,6 +45,10 @@ export const P0_MODULE_PATHS = [
  * legacy descendants remain frozen so old v1 write pages cannot mount.
  */
 export const P0_SHELL_PATHS = [
+  "/work",
+  "/studio",
+  "/admin",
+  "/library",
   "/apps",
   "/employees",
   "/legions",
