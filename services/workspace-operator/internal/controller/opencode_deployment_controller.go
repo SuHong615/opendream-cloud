@@ -625,9 +625,6 @@ func (r *OpenCodeDeploymentReconciler) deriveOpenCodeDeploymentPhase(ctx context
 	if workload.Spec.Replicas != nil {
 		replicas = *workload.Spec.Replicas
 	}
-	if workload.Status.ReadyReplicas >= replicas && replicas > 0 {
-		return "running", "DeploymentReady", "dedicated workload is ready"
-	}
 	for _, condition := range workload.Status.Conditions {
 		if condition.Type == appsv1.DeploymentReplicaFailure && condition.Status == corev1.ConditionTrue {
 			if workload.Status.ReadyReplicas > 0 {
@@ -644,6 +641,9 @@ func (r *OpenCodeDeploymentReconciler) deriveOpenCodeDeploymentPhase(ctx context
 	}
 	if workload.Status.ReadyReplicas > 0 && workload.Status.UnavailableReplicas > 0 {
 		return "degraded", "PartiallyReady", "some dedicated runtime replicas are unavailable"
+	}
+	if workload.Status.ReadyReplicas >= replicas && replicas > 0 {
+		return "running", "DeploymentReady", "dedicated workload is ready"
 	}
 	return "deploying", "DeploymentProgressing", "waiting for the dedicated workload to become ready"
 }
