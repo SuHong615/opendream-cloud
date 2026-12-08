@@ -11,6 +11,7 @@ import {
   type TenantRole,
 } from "@opendream-cloud/shared/permissions";
 import { NAV, NAV_GROUPS, visibleNavigation, visibleNavigationGroups } from "../lib/navigation";
+import { shouldFreezeP0Path } from "../lib/p0";
 
 const CONSOLE_ROOT = resolve(import.meta.dir, "..");
 
@@ -95,5 +96,14 @@ describe("console permission-filtered navigation", () => {
     expect(groups.map((group) => group.id)).toEqual(["work", "studio", "library", "admin"]);
     expect(groups.find((group) => group.id === "work")?.items.map((item) => item.href)).toEqual(["/apps", "/employees", "/legions"]);
     expect(groups.find((group) => group.id === "admin")?.items.map((item) => item.href)).toEqual(["/org", "/audit", "/onboarding", "/deployments"]);
+  });
+});
+describe("v3.1 front doors", () => {
+  test("P0 keeps Work, Studio, Admin, Library reachable while legacy pages stay frozen", () => {
+    for (const path of ["/work", "/studio", "/admin", "/library", "/apps", "/deployments"]) {
+      expect(shouldFreezeP0Path(path, { NODE_ENV: "production" })).toBe(false);
+    }
+    expect(shouldFreezeP0Path("/requirements", { NODE_ENV: "production" })).toBe(true);
+    expect(shouldFreezeP0Path("/workflows", { NODE_ENV: "production" })).toBe(true);
   });
 });

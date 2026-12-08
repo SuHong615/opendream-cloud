@@ -224,6 +224,28 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-surface/95 px-4 backdrop-blur md:px-8" style={{ borderColor: "var(--oc-border)" }}>
           <button type="button" className="oc-icon-btn md:hidden" onClick={() => setMobileOpen(true)} aria-label="打开导航">☰</button>
           <div className="min-w-0"><div className="text-2xs text-fg-tertiary">控制台</div><div className="truncate text-sm font-medium">{current?.label ?? "OpenDream Cloud"}</div></div>
+          <nav aria-label="前门" className="ml-3 hidden items-center gap-1 lg:flex" data-testid="front-doors">
+            {([
+              { href: "/work", label: "Work" },
+              { href: "/studio", label: "Studio" },
+              { href: "/admin", label: "Admin" },
+              { href: "/library", label: "Library" },
+            ] as const).map((door) => {
+              const active = pathname === door.href || pathname.startsWith(`${door.href}/`);
+              return (
+                <Link
+                  key={door.href}
+                  href={door.href}
+                  aria-current={active ? "page" : undefined}
+                  data-testid={`front-door-${door.href.replace("/", "")}`}
+                  className={`rounded-lg px-2.5 py-1 text-xs transition-colors ${active ? "font-semibold text-primary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`}
+                  style={active ? { background: "var(--oc-primary-subtle)" } : undefined}
+                >
+                  {door.label}
+                </Link>
+              );
+            })}
+          </nav>
           <div className="flex-1" />
           <label className="sr-only" htmlFor="org-switcher">切换组织</label>
           <select id="org-switcher" className="oc-input h-8 max-w-[190px] py-1 text-xs" value={me.active_org.id} onChange={(event) => void switchOrganization(event.target.value)} disabled={switching || me.orgs.length < 2} data-testid="organization-switcher">

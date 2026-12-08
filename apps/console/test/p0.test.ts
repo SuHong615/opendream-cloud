@@ -51,8 +51,6 @@ describe("P0 console freeze", () => {
       "/digital-human",
       "/squads",
       "/command-center",
-      "/studio",
-      "/admin",
     ]) {
       expect(isP0PathAllowed(path)).toBe(false);
     }

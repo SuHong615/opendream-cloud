@@ -45,6 +45,10 @@ export const P0_MODULE_PATHS = [
  * legacy descendants remain frozen so old v1 write pages cannot mount.
  */
 export const P0_SHELL_PATHS = [
+  "/work",
+  "/studio",
+  "/admin",
+  "/library",
   "/apps",
   "/employees",
   "/legions",
