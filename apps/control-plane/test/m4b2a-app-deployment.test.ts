@@ -1028,6 +1028,11 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
     const deployed = await deploy(admin, application.id, release.id, SHARED_PROFILE);
     expect(deployed.statusCode).toBe(201);
     const deploymentId = (deployed.json() as { id: string }).id;
+    const runner = harness.ctx.deploymentRunner as MockDeploymentRunner;
+    runner.script(deploymentId, {
+      status: "running",
+      url: `http://app-gateway.opencode-gateway.svc.cluster.local:8080/shared-runtime/${deploymentId}/`,
+    });
 
     const issued = await app.inject({
       method: "POST",
@@ -1036,9 +1041,19 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       payload: {},
     });
     expect(issued.statusCode).toBe(200);
-    const ticket = issued.json() as { access_ticket: string; deployment_id: string; expires_in: number };
+    const ticket = issued.json() as {
+      access_ticket: string;
+      deployment_id: string;
+      expires_in: number;
+      url: string | null;
+    };
     expect(ticket.deployment_id).toBe(deploymentId);
     expect(ticket.expires_in).toBe(60);
+    expect(ticket.url).toBe(`http://app-gateway.opencode-gateway.svc.cluster.local:8080/shared-runtime/${deploymentId}/`);
+    const persisted = harness.ctx.sqlite
+      .query<{ url: string | null }, [string]>("SELECT url FROM deployments WHERE id = ?")
+      .get(deploymentId);
+    expect(persisted?.url).toBe(ticket.url);
     const claims = verifyDeploymentTicket(harness.env, ticket.access_ticket, {
       deploymentId,
       orgId: admin.orgId,
@@ -1116,12 +1131,15 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       releaseId: crypto.randomUUID(),
       runtimeProfileId: SHARED_PROFILE,
       mode: "shared" as const,
+      runtime: { image: "registry.example/runtime:test", cpu: "500m", memory: "512Mi", port: 3000 },
+      netpolProfile: "shared-default",
+      pvcRetainDays: 0,
       url: null,
     };
     expect(await mock.provision(request)).toEqual({ status: "degraded", reason: "scripted_degraded" });
     expect(await mock.stop(request)).toEqual({ status: "stopped", url: null });
 
-    const k8s = new K8sDeploymentRunner();
+    const k8s = new K8sDeploymentRunner({ kubeconfig: `${process.cwd()}/.does-not-exist/kubeconfig` });
     for (const result of [
       await k8s.provision(request),
       await k8s.reconcile(request),
@@ -1130,14 +1148,14 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       await k8s.status(request),
     ]) {
       expect(result.status).toBe("failed");
-      expect(result.reason).toBe("k8s_deployment_runner_not_implemented");
-      expect(result.metadata).toEqual({ safe_failure: true, runner: "k8s" });
+      expect(result.reason).toBe("kubeconfig_not_configured");
+      expect(result.metadata).toMatchObject({ safe_failure: true, runner: "k8s" });
     }
 
     const unconfigured = selectDeploymentRunner({ ...harness.env, DEPLOYMENT_RUNNER: undefined });
     const unconfiguredResult = await unconfigured.provision(request);
     expect(unconfiguredResult.status).toBe("failed");
-    expect(unconfiguredResult.reason).toBe("deployment_runner_not_configured");
+    expect(["kubeconfig_not_configured", "kubernetes_unavailable"]).toContain(unconfiguredResult.reason ?? "");
     expect(() =>
       selectDeploymentRunner({ ...harness.env, NODE_ENV: "production", DEPLOYMENT_RUNNER: "mock" }),
     ).toThrow("DEPLOYMENT_RUNNER=mock is forbidden outside test/development");

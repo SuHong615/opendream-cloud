@@ -124,7 +124,8 @@ func DesiredResourceQuota(ws *workspacev1alpha1.OpencodeWorkspace) *corev1.Resou
 			corev1.ResourceLimitsMemory:           resource.MustParse("24Gi"),
 			corev1.ResourcePersistentVolumeClaims: resource.MustParse("4"),
 			corev1.ResourceRequestsStorage:        resource.MustParse("80Gi"),
-			corev1.ResourceName("count/opencodeworkspaces.workspace.opencode.cloud"): resource.MustParse("4"),
+			corev1.ResourceName("count/opencodeworkspaces.workspace.opencode.cloud"):  resource.MustParse("4"),
+			corev1.ResourceName("count/opencodedeployments.workspace.opencode.cloud"): resource.MustParse("20"),
 		}},
 	}
 }

@@ -49,6 +49,7 @@ import {
   listDeploymentEvents,
   listDeployments,
   transitionDeployment,
+  updateDeploymentURL,
   DeploymentIdempotencyConflictError,
   type DeploymentStatus,
   type DeploymentWithNames,
@@ -74,6 +75,7 @@ import {
 import { auditFromRequest, requestIdFor } from "../services/audit";
 import { requirePermission } from "../services/authz";
 import { issueDeploymentTicket } from "../services/tickets";
+import type { DeploymentRunnerRequest } from "../deployment/runner";
 import { parseInput, requireCsrf, requireSession } from "./shared";
 
 const uuid = z.string().uuid();
@@ -452,6 +454,83 @@ function assertRetentionAllowsDelete(deployment: DeploymentWithNames, now = Date
   }
 }
 
+function recordOf(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function nonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return undefined;
+}
+
+function retentionDays(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
+}
+
+/**
+ * Translate the control-plane runtime profile into the operator CRD contract.
+ * This is deliberately fail closed: a missing/incompatible profile is reported
+ * to the caller rather than silently selecting a weaker runtime.
+ */
+async function deploymentRunnerRequest(
+  ctx: AppContext,
+  deployment: DeploymentWithNames,
+): Promise<DeploymentRunnerRequest> {
+  const profile = await findRuntimeProfile(ctx, deployment.org_id, deployment.runtime_profile_id);
+  if (!profile) throw new Error("runtime_profile_not_found");
+  if (profile.mode !== deployment.mode) throw new Error("runtime_profile_mode_mismatch");
+
+  const resources = recordOf(jsonValue(profile.resource_spec));
+  const requests = recordOf(resources.requests);
+  const limits = recordOf(resources.limits);
+  const storage = recordOf(jsonValue(profile.storage_spec));
+  const retention = recordOf(jsonValue(deployment.retention_policy));
+  const envFrom = recordOf(resources.envFrom ?? resources.env_from);
+  const portValue = resources.port ?? resources.containerPort;
+  const parsedPort = typeof portValue === "number" ? portValue : Number(portValue ?? 3000);
+  const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 3000;
+  const storageSize = nonEmptyString(storage.size, storage.storageSize, storage.storage_size) ?? "10Gi";
+  const secret = nonEmptyString(
+    resources.envFromSecret,
+    resources.env_from_secret,
+    resources.envSecretName,
+    envFrom.secretName,
+    envFrom.secret,
+  );
+  const days = retentionDays(
+    retention.pvcRetainDays
+      ?? retention.pvc_retain_days
+      ?? retention.pvcRetentionDays
+      ?? retention.pvc_retention_days,
+  );
+
+  return {
+    deploymentId: deployment.id,
+    orgId: deployment.org_id,
+    teamId: deployment.team_id,
+    appId: deployment.app_id,
+    releaseId: deployment.release_id,
+    runtimeProfileId: deployment.runtime_profile_id,
+    mode: deployment.mode,
+    runtime: {
+      image: profile.image,
+      cpu: nonEmptyString(resources.cpu, requests.cpu, limits.cpu) ?? "500m",
+      memory: nonEmptyString(resources.memory, requests.memory, limits.memory) ?? "512Mi",
+      ...(secret ? { envFromSecret: secret } : {}),
+      port,
+      ...(deployment.mode === "dedicated" ? { storageSize } : {}),
+    },
+    netpolProfile: deployment.mode === "dedicated" ? "dedicated-default" : "shared-default",
+    pvcRetainDays: deployment.mode === "dedicated" ? days : 0,
+    url: deployment.url,
+  };
+}
+
 async function applyRunnerStatus(
   ctx: AppContext,
   deployment: DeploymentWithNames,
@@ -506,16 +585,7 @@ async function runProvision(
 ): Promise<DeploymentWithNames> {
   let result;
   try {
-    result = await ctx.deploymentRunner.provision({
-      deploymentId: deployment.id,
-      orgId: deployment.org_id,
-      teamId: deployment.team_id,
-      appId: deployment.app_id,
-      releaseId: deployment.release_id,
-      runtimeProfileId: deployment.runtime_profile_id,
-      mode: deployment.mode,
-      url: deployment.url,
-    });
+    result = await ctx.deploymentRunner.provision(await deploymentRunnerRequest(ctx, deployment));
   } catch (error) {
     result = {
       status: "failed" as const,
@@ -544,16 +614,7 @@ async function runStop(
 ): Promise<DeploymentWithNames> {
   let result;
   try {
-    result = await ctx.deploymentRunner.stop({
-      deploymentId: deployment.id,
-      orgId: deployment.org_id,
-      teamId: deployment.team_id,
-      appId: deployment.app_id,
-      releaseId: deployment.release_id,
-      runtimeProfileId: deployment.runtime_profile_id,
-      mode: deployment.mode,
-      url: deployment.url,
-    });
+    result = await ctx.deploymentRunner.stop(await deploymentRunnerRequest(ctx, deployment));
   } catch (error) {
     result = {
       status: "failed" as const,
@@ -583,16 +644,7 @@ async function runDelete(
   assertRetentionAllowsDelete(deployment);
   let result;
   try {
-    result = await ctx.deploymentRunner.delete({
-      deploymentId: deployment.id,
-      orgId: deployment.org_id,
-      teamId: deployment.team_id,
-      appId: deployment.app_id,
-      releaseId: deployment.release_id,
-      runtimeProfileId: deployment.runtime_profile_id,
-      mode: deployment.mode,
-      url: deployment.url,
-    });
+    result = await ctx.deploymentRunner.delete(await deploymentRunnerRequest(ctx, deployment));
   } catch (error) {
     result = {
       status: "failed" as const,
@@ -1410,13 +1462,47 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     if (!["running", "degraded"].includes(deployment.status)) {
       throw conflict("access tickets require a running or degraded deployment", "deployment_state_conflict");
     }
+
+    let observed;
+    try {
+      observed = await ctx.deploymentRunner.status(await deploymentRunnerRequest(ctx, deployment));
+    } catch (error) {
+      throw new ApiError({
+        code: "orchestrator_unavailable",
+        message: "deployment runner status is unavailable",
+        details: { runner_error: error instanceof Error ? error.message : "deployment_runner_failed" },
+      });
+    }
+    if (!["running", "degraded"].includes(observed.status)) {
+      throw new ApiError({
+        code: "orchestrator_unavailable",
+        message: "deployment runner has not exposed a usable entrypoint",
+        details: { runner_status: observed.status, runner_reason: observed.reason ?? null },
+      });
+    }
+
+    const observedUrl = typeof observed.url === "string" && observed.url.trim() !== ""
+      ? observed.url.trim()
+      : null;
+    const url = observedUrl ?? deployment.url;
+    if (observedUrl && observedUrl !== deployment.url) {
+      await updateDeploymentURL(ctx, {
+        orgId: deployment.org_id,
+        deploymentId: deployment.id,
+        url: observedUrl,
+        actorId: principal.userId,
+        now: Date.now(),
+      });
+    }
+
     const issued = issueDeploymentTicket(ctx.env, principal, deployment.id);
     auditSuccess(ctx, request, principal, "deployment.access_ticket.issued", "deployment", id, {
       expires_at: issued.claims.exp,
+      url,
     });
     return {
       deployment_id: deployment.id,
-      url: deployment.url,
+      url,
       access_ticket: issued.token,
       token: issued.token,
       expires_at: new Date(issued.claims.exp * 1000).toISOString(),
