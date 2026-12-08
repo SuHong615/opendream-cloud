@@ -1205,7 +1205,7 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
       expect(result.metadata).toMatchObject({ safe_failure: true, runner: "k8s" });
     }
 
-    const unconfigured = selectDeploymentRunner({ ...harness.env, DEPLOYMENT_RUNNER: undefined });
+    const unconfigured = selectDeploymentRunner({ ...harness.env, NODE_ENV: "production", DEPLOYMENT_RUNNER: undefined });
     const unconfiguredResult = await unconfigured.provision(request);
     expect(unconfiguredResult.status).toBe("failed");
     expect(["kubeconfig_not_configured", "kubernetes_unavailable"]).toContain(unconfiguredResult.reason ?? "");
