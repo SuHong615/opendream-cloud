@@ -29,6 +29,11 @@ export class ReleaseIdempotencyConflictError extends Error {
   readonly code = "idempotency_conflict";
 }
 
+export class ReleaseContentConflictError extends Error {
+  readonly code = "conflict";
+  readonly reason = "duplicate_release_content";
+}
+
 export function releasePayloadHash(input: { kind: ReleaseKind; manifest: unknown; contentHash: string }): string {
   return sha256Hex(JSON.stringify({ kind: input.kind, manifest: input.manifest, content_hash: input.contentHash }));
 }
@@ -95,6 +100,13 @@ export async function insertReleaseDraft(
         }
         return { row: existing, replayed: true };
       }
+      const duplicate = await tx.get<ReleaseRow>(
+        "SELECT * FROM releases WHERE org_id = ? AND kind = ? AND resource_id = ? AND content_hash = ? LIMIT 1",
+        [input.orgId, input.kind, input.resourceId, input.contentHash],
+      );
+      if (duplicate) {
+        throw new ReleaseContentConflictError("duplicate release content already exists for this application");
+      }
       const latest = await tx.get<{ version: number | null }>(
         "SELECT MAX(version) AS version FROM releases WHERE org_id = ? AND kind = ? AND resource_id = ?",
         [input.orgId, input.kind, input.resourceId],
@@ -114,7 +126,7 @@ export async function insertReleaseDraft(
 
 export async function markReleasePublished(
   ctx: AppContext,
-  input: { orgId: string; id: string; actorId: string; now: number },
+  input: { orgId: string; id: string; actorId: string; requestId: string; now: number },
 ): Promise<{ row: ReleaseRow; changed: boolean } | null> {
   return ctx.dbPort.withTenant(
     input.orgId,
@@ -139,6 +151,7 @@ export async function markReleasePublished(
         resource_id: current.resource_id,
         version: current.version,
         content_hash: current.content_hash,
+        request_id: input.requestId,
       }, current.org_id);
       const row = await tx.get<ReleaseRow>("SELECT * FROM releases WHERE org_id = ? AND id = ?", [input.orgId, input.id]);
       return row ? { row, changed: true } : null;

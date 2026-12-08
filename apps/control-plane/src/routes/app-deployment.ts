@@ -13,6 +13,7 @@ import {
   applicationQuota,
   findApplication,
   findApplicationBySlug,
+  hasPublishedApplicationRelease,
   insertApplication,
   listApplications,
   updateApplication,
@@ -26,6 +27,7 @@ import {
   listReleases,
   markReleaseDeprecated,
   markReleasePublished,
+  ReleaseContentConflictError,
   ReleaseIdempotencyConflictError,
   type ReleaseRow,
 } from "../repositories/releases";
@@ -69,7 +71,7 @@ import {
   listAdminTeamIds,
   listTeamsForUser,
 } from "../repositories/teams";
-import { auditFromRequest } from "../services/audit";
+import { auditFromRequest, requestIdFor } from "../services/audit";
 import { requirePermission } from "../services/authz";
 import { issueDeploymentTicket } from "../services/tickets";
 import { parseInput, requireCsrf, requireSession } from "./shared";
@@ -720,6 +722,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       orgId: principal.orgId,
       id: releaseId,
       actorId: principal.userId,
+      requestId: requestIdFor(request),
       now: Date.now(),
     });
     if (!published) throw conflict("release cannot be published from its current state", "invalid_state_transition");

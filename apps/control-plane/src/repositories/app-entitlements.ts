@@ -4,6 +4,7 @@
 import type { AppContext } from "../context";
 import type { DatabasePort } from "../db/port";
 import { randomId } from "../lib/crypto";
+import { writeAuditInTransaction } from "../services/audit";
 
 export type AppEntitlementState = "pending" | "approved" | "rejected" | "revoked" | "expired";
 
@@ -37,13 +38,54 @@ const SELECT_WITH_NAMES = `
     JOIN applications a ON a.id = e.app_id AND a.org_id = e.org_id
 `;
 
-export async function expireAppEntitlements(ctx: AppContext, orgId: string, now = Date.now()): Promise<number> {
-  const result = await ctx.dbPort.run(
-    `UPDATE app_entitlements SET state = 'expired', updated_at = ?
-      WHERE org_id = ? AND state = 'approved' AND expires_at IS NOT NULL AND expires_at <= ?`,
-    [now, orgId, now],
-  );
-  return result.changes;
+export async function expireAppEntitlements(
+  ctx: AppContext,
+  orgId: string,
+  now = Date.now(),
+  auditContext: { requestId?: string | null } = {},
+): Promise<string[]> {
+  return ctx.dbPort.withTenant(orgId, async (tx) => {
+    const candidates = await tx.all<{
+      id: string;
+      user_id: string;
+      team_id: string;
+      app_id: string;
+      expires_at: number;
+    }>(
+      `SELECT id, user_id, team_id, app_id, expires_at
+         FROM app_entitlements
+        WHERE org_id = ? AND state = 'approved' AND expires_at IS NOT NULL AND expires_at <= ?`,
+      [orgId, now],
+    );
+    const expiredIds: string[] = [];
+    for (const candidate of candidates) {
+      const result = await tx.run(
+        `UPDATE app_entitlements SET state = 'expired', updated_at = ?
+          WHERE org_id = ? AND id = ? AND state = 'approved'
+            AND expires_at IS NOT NULL AND expires_at <= ?`,
+        [now, orgId, candidate.id, now],
+      );
+      if (result.changes !== 1) continue;
+      expiredIds.push(candidate.id);
+      await writeAuditInTransaction(tx, {
+        orgId,
+        actorType: "system",
+        actorId: null,
+        action: "app_entitlement.expired",
+        resourceType: "app_entitlement",
+        resourceId: candidate.id,
+        outcome: "success",
+        requestId: auditContext.requestId ?? null,
+        detail: {
+          user_id: candidate.user_id,
+          team_id: candidate.team_id,
+          app_id: candidate.app_id,
+          expires_at: candidate.expires_at,
+        },
+      });
+    }
+    return expiredIds;
+  });
 }
 
 export async function findAppEntitlement(

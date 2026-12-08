@@ -30,6 +30,8 @@ export interface ApplicationListFilter {
   grantedToUserId?: string;
   includeAllTeams?: boolean;
   includeOrgVisibility?: boolean;
+  /** Work scope only exposes applications that have at least one published Release. */
+  requirePublishedApplicationRelease?: boolean;
 }
 
 const APPLICATION_STATUS_ORDER: readonly ApplicationStatus[] = [
@@ -59,6 +61,18 @@ export function applicationNextStatus(status: ApplicationStatus): ApplicationSta
 
 export async function findApplication(ctx: AppContext, orgId: string, id: string): Promise<ApplicationRow | null> {
   return ctx.dbPort.get<ApplicationRow>("SELECT * FROM applications WHERE org_id = ? AND id = ?", [orgId, id]);
+}
+
+export async function hasPublishedApplicationRelease(
+  ctx: AppContext,
+  orgId: string,
+  applicationId: string,
+): Promise<boolean> {
+  const row = await ctx.dbPort.get<{ present: number }>(
+    "SELECT 1 AS present FROM releases WHERE org_id = ? AND kind = 'application' AND resource_id = ? AND status = 'published' LIMIT 1",
+    [orgId, applicationId],
+  );
+  return row !== null;
 }
 
 export async function findApplicationBySlug(ctx: AppContext, orgId: string, slug: string): Promise<ApplicationRow | null> {
@@ -92,10 +106,18 @@ export async function listApplications(
       params.push(filter.userId);
     }
   }
+  if (filter.requirePublishedApplicationRelease) {
+    where.push(
+      `EXISTS (SELECT 1 FROM releases r
+               WHERE r.org_id = a.org_id AND r.kind = 'application' AND r.resource_id = a.id
+                 AND r.status = 'published')`,
+    );
+  }
   if (filter.grantedToUserId) {
     where.push(
       `EXISTS (SELECT 1 FROM app_entitlements e
-               WHERE e.org_id = a.org_id AND e.app_id = a.id AND e.user_id = ?
+               WHERE e.org_id = a.org_id AND e.app_id = a.id AND e.team_id = a.team_id
+                 AND e.user_id = ?
                  AND e.state = 'approved' AND (e.expires_at IS NULL OR e.expires_at > ?))`,
     );
     params.push(filter.grantedToUserId, Date.now());
