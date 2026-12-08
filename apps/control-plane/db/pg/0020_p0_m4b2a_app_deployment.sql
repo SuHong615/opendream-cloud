@@ -1,4 +1,4 @@
-﻿-- P0-M4b2a: applications, immutable releases, runtime profiles, deployments and app entitlements.
+-- P0-M4b2a: applications, immutable releases, runtime profiles, deployments and app entitlements.
 -- Control-plane only: no Pod or workspace-operator objects are introduced here.
 
 ALTER TABLE org_quotas ADD COLUMN IF NOT EXISTS apps integer NOT NULL DEFAULT 20;
