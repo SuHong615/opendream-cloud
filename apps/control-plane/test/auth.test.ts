@@ -86,4 +86,61 @@ describe("AUTH", () => {
     const body = response.json() as { error: { code: string } };
     expect(body.error.code).toBe("forbidden");
   });
+test("AUTH-07 auth config exposes runtime dev-login state", async () => {
+    const enabled = await app.inject({ method: "GET", url: "/api/v1/auth/config" });
+    expect(enabled.statusCode).toBe(200);
+    expect((enabled.json() as { dev_login: boolean }).dev_login).toBe(true);
+
+    const disabled = await setupHarness({ ALLOW_DEV_LOGIN: "0" });
+    try {
+      const response = await disabled.app.inject({ method: "GET", url: "/api/v1/auth/config" });
+      expect(response.statusCode).toBe(200);
+      expect((response.json() as { dev_login: boolean }).dev_login).toBe(false);
+    } finally {
+      await disabled.close();
+    }
+  });
+
+  test("AUTH-08 mock OIDC page declares UTF-8 and uses redirectable failures", async () => {
+    const oidc = await setupHarness({ OIDC_ENABLED: "1", OIDC_MOCK: "1" });
+    try {
+      const login = await oidc.app.inject({ method: "GET", url: "/api/v1/auth/login?redirect=%2Fworkspaces" });
+      expect(login.statusCode).toBe(302);
+      const location = login.headers.location;
+      expect(location).toBeString();
+      const page = await oidc.app.inject({ method: "GET", url: location! });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers["content-type"]).toContain("text/html; charset=utf-8");
+      expect(page.body).toContain('<meta charset="utf-8"');
+      expect(page.body).toContain("本地模拟企业 IdP");
+      expect(page.body).toContain("继续");
+
+      const invalid = await oidc.app.inject({
+        method: "GET",
+        url: "/api/v1/auth/mock-authorize?state=missing",
+      });
+      expect(invalid.statusCode).toBe(302);
+      const target = new URL(invalid.headers.location!);
+      expect(target.pathname).toBe("/login");
+      expect(target.searchParams.get("error")).toBe("invalid_state");
+      expect(target.searchParams.get("reason")).toBeString();
+      expect(target.searchParams.get("request_id")).toBeString();
+    } finally {
+      await oidc.close();
+    }
+  });
+
+  test("AUTH-09 callback errors redirect to friendly login state, never raw JSON", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/auth/callback?error=access_denied&error_description=user%20cancelled",
+    });
+    expect(response.statusCode).toBe(302);
+    expect(String(response.headers["content-type"] ?? "")).not.toContain("application/json");
+    const target = new URL(response.headers.location!);
+    expect(target.pathname).toBe("/login");
+    expect(target.searchParams.get("error")).toBe("access_denied");
+    expect(target.searchParams.get("reason")).toBe("user cancelled");
+    expect(target.searchParams.get("request_id")).toBeString();
+  });
 });

@@ -57,6 +57,20 @@ function safeRedirect(input: unknown): string {
   return input;
 }
 
+function loginFailureRedirect(
+  ctx: AppContext,
+  request: Parameters<typeof currentRequestId>[0],
+  code: string,
+  reason?: string,
+  requestId = currentRequestId(request),
+): string {
+  const target = new URL("/login", ctx.env.CONSOLE_BASE_URL);
+  target.searchParams.set("error", code);
+  if (reason) target.searchParams.set("reason", reason);
+  if (requestId) target.searchParams.set("request_id", requestId);
+  return target.toString();
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -130,47 +144,70 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
    * 未指定时回退环境变量配置（兼容单 IdP 部署）。
    */
   app.get("/api/v1/auth/login", async (request, reply) => {
-    if (!ctx.env.OIDC_ENABLED) throw badRequest("OIDC login is disabled");
     const query = request.query as { redirect?: string; org?: string; domain?: string };
-    const config = await resolveLoginConfig(ctx, query);
-    const state = crypto.randomUUID();
-    const redirect = safeRedirect(query.redirect);
-    oidcStates.set(state, { redirect, expiresAt: Date.now() + 10 * 60_000, nonce: crypto.randomUUID(), config });
-    const redirectUri = ctx.env.OIDC_REDIRECT_URI;
-    if (ctx.env.OIDC_MOCK) {
-      const mock = new URL("/api/v1/auth/mock-authorize", ctx.env.PUBLIC_BASE_URL);
-      mock.searchParams.set("state", state);
-      mock.searchParams.set("redirect_uri", redirectUri);
-      return reply.redirect(mock.pathname + mock.search);
+    if (!ctx.env.OIDC_ENABLED) {
+      return reply.redirect(loginFailureRedirect(ctx, request, "sso_unavailable", "OIDC login is disabled"));
     }
-    if (!config.issuer || !config.clientId) throw badRequest("OIDC issuer/client_id is not configured");
-    const authorize = new URL(`${config.issuer.replace(/\/+$/u, "")}/authorize`);
-    authorize.searchParams.set("response_type", "code");
-    authorize.searchParams.set("client_id", config.clientId);
-    authorize.searchParams.set("redirect_uri", redirectUri);
-    authorize.searchParams.set("scope", config.scopes);
-    authorize.searchParams.set("state", state);
-    authorize.searchParams.set("nonce", oidcStates.get(state)!.nonce);
-    return reply.redirect(authorize.toString());
+    try {
+      const config = await resolveLoginConfig(ctx, query);
+      const state = crypto.randomUUID();
+      const redirect = safeRedirect(query.redirect);
+      oidcStates.set(state, { redirect, expiresAt: Date.now() + 10 * 60_000, nonce: crypto.randomUUID(), config });
+      const redirectUri = ctx.env.OIDC_REDIRECT_URI;
+      if (ctx.env.OIDC_MOCK) {
+        const mock = new URL("/api/v1/auth/mock-authorize", ctx.env.PUBLIC_BASE_URL);
+        mock.searchParams.set("state", state);
+        mock.searchParams.set("redirect_uri", redirectUri);
+        return reply.redirect(mock.pathname + mock.search);
+      }
+      if (!config.issuer || !config.clientId) throw badRequest("OIDC issuer/client_id is not configured");
+      const authorize = new URL(`${config.issuer.replace(/\/+$/u, "")}/authorize`);
+      authorize.searchParams.set("response_type", "code");
+      authorize.searchParams.set("client_id", config.clientId);
+      authorize.searchParams.set("redirect_uri", redirectUri);
+      authorize.searchParams.set("scope", config.scopes);
+      authorize.searchParams.set("state", state);
+      authorize.searchParams.set("nonce", oidcStates.get(state)!.nonce);
+      return reply.redirect(authorize.toString());
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "OIDC login failed";
+      const code = query.domain && reason.includes("domain") ? "domain_not_claimed" : "sso_unavailable";
+      return reply.redirect(loginFailureRedirect(ctx, request, code, reason));
+    }
   });
 
   /** 仅 OIDC_MOCK=1：本地模拟 IdP 授权页（输入企业邮箱）。 */
   app.get("/api/v1/auth/mock-authorize", async (request, reply) => {
-    if (!ctx.env.OIDC_ENABLED || !ctx.env.OIDC_MOCK) throw badRequest("mock OIDC is disabled");
+    if (!ctx.env.OIDC_ENABLED || !ctx.env.OIDC_MOCK) {
+      return reply.redirect(loginFailureRedirect(ctx, request, "sso_unavailable", "mock OIDC is disabled"));
+    }
     const query = request.query as { state?: string; email?: string; redirect_uri?: string; email_verified?: string; groups?: string };
     const state = query.state ?? "";
-    if (!oidcStates.has(state)) throw badRequest("invalid state");
+    if (!oidcStates.has(state)) {
+      return reply.redirect(loginFailureRedirect(ctx, request, "invalid_state", "invalid or missing OIDC state"));
+    }
     if (!query.email) {
-      return reply.type("text/html").send(`<!doctype html><html><body style="font-family:sans-serif;padding:40px">
-        <h2>OpenDream Cloud · Mock SSO</h2>
-        <p>本地模拟企业 IdP；输入邮箱后回调控制面。</p>
-        <form method="get" action="/api/v1/auth/mock-authorize">
-          <input type="hidden" name="state" value="${escapeHtml(state)}" />
-          <input type="hidden" name="redirect_uri" value="${escapeHtml(query.redirect_uri ?? "")}" />
-          <input name="email" type="email" placeholder="you@company.com" required style="padding:8px;width:320px" />
-          <input name="groups" placeholder="groups (comma)" style="padding:8px;width:320px" />
-          <button type="submit" style="padding:8px 16px">继续</button>
-        </form></body></html>`);
+      return reply
+        .type("text/html; charset=utf-8")
+        .send(`<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenDream Cloud · Mock SSO</title>
+  </head>
+  <body style="font-family:sans-serif;padding:40px">
+    <h2>OpenDream Cloud · Mock SSO</h2>
+    <p>本地模拟企业 IdP；输入邮箱后回调控制面。</p>
+    <form method="get" action="/api/v1/auth/mock-authorize">
+      <input type="hidden" name="state" value="${escapeHtml(state)}" />
+      <input type="hidden" name="redirect_uri" value="${escapeHtml(query.redirect_uri ?? "")}" />
+      <input name="email" type="email" placeholder="you@company.com" required style="padding:8px;width:320px" />
+      <input name="groups" placeholder="groups (comma)" style="padding:8px;width:320px" />
+      <button type="submit" style="padding:8px 16px">继续</button>
+    </form>
+  </body>
+</html>`);
     }
     const code = Buffer.from(
       JSON.stringify({
@@ -188,19 +225,31 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
 
   /** OIDC 回调：只在已验证域名映射到单一租户时登录；JIT 最低角色 viewer。 */
   app.get("/api/v1/auth/callback", async (request, reply) => {
-    const query = request.query as { code?: string; state?: string; error?: string };
-    if (query.error) throw badRequest(`OIDC error: ${query.error}`);
-    if (!query.code || !query.state) throw badRequest("missing code/state");
+    const query = request.query as { code?: string; state?: string; error?: string; error_description?: string };
+    const fail = (code: string, reason?: string) =>
+      reply.redirect(loginFailureRedirect(ctx, request, code, reason));
+
+    if (query.error) {
+      const code = query.error === "access_denied" ? "access_denied" : "auth_failed";
+      return fail(code, query.error_description || query.error);
+    }
+    if (!query.state) return fail("invalid_state", "missing OIDC state");
     const state = oidcStates.get(query.state);
-    if (!state || state.expiresAt < Date.now()) throw badRequest("invalid or expired state");
+    if (!state || state.expiresAt < Date.now()) {
+      if (state) oidcStates.delete(query.state);
+      return fail("invalid_state", "invalid or expired OIDC state");
+    }
     oidcStates.delete(query.state);
+    if (!query.code) return fail("idp_exchange_failed", "missing OIDC authorization code");
 
     let assertion: OidcAssertion;
     try {
-      assertion = ctx.env.OIDC_MOCK ? decodeMockCode(query.code) : await exchangeOidcCode(state.config, query.code, ctx.env.OIDC_REDIRECT_URI);
+      assertion = ctx.env.OIDC_MOCK
+        ? decodeMockCode(query.code)
+        : await exchangeOidcCode(state.config, query.code, ctx.env.OIDC_REDIRECT_URI);
     } catch (error) {
       auditOidcDenied(ctx, request, "idp_exchange_failed", state.config.orgId, null);
-      throw error;
+      return fail("idp_exchange_failed", error instanceof Error ? error.message : "OIDC code exchange failed");
     }
 
     let identity: Awaited<ReturnType<typeof authenticateOidcIdentity>>;
@@ -209,43 +258,42 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     } catch (error) {
       if (error instanceof IdentityRejection) {
         auditOidcDenied(ctx, request, error.reason, error.orgId ?? state.config.orgId, assertion.email);
-        throw new ApiError({
-          code: error.status === 409 ? "conflict" : "forbidden",
-          status: error.status,
-          message: error.message,
-          details: { reason: error.reason },
-        });
+        return fail(error.reason, error.message);
       }
-      throw error;
+      return fail("auth_failed", error instanceof Error ? error.message : "OIDC identity resolution failed");
     }
 
-    const session = await startSession(ctx, reply, {
-      userId: identity.user.id,
-      orgId: identity.org.id,
-      role: identity.role,
-      request,
-    });
-    auditFromRequest(ctx, {
-      request,
-      action: "auth.oidc_login",
-      resourceType: "session",
-      resourceId: session.sid,
-      outcome: "success",
-      orgId: identity.org.id,
-      detail: { email: assertion.email, mode: ctx.env.OIDC_MOCK ? "mock" : "oidc", role: identity.role },
-    });
-    if (identity.jitProvisioned) {
+    try {
+      const session = await startSession(ctx, reply, {
+        userId: identity.user.id,
+        orgId: identity.org.id,
+        role: identity.role,
+        request,
+      });
       auditFromRequest(ctx, {
         request,
-        action: "auth.jit_provision",
-        resourceType: "membership",
-        resourceId: identity.user.id,
+        action: "auth.oidc_login",
+        resourceType: "session",
+        resourceId: session.sid,
         outcome: "success",
         orgId: identity.org.id,
-        detail: { email: assertion.email, role: "viewer", team: "default", source: "oidc" },
+        detail: { email: assertion.email, mode: ctx.env.OIDC_MOCK ? "mock" : "oidc", role: identity.role },
       });
+      if (identity.jitProvisioned) {
+        auditFromRequest(ctx, {
+          request,
+          action: "auth.jit_provision",
+          resourceType: "membership",
+          resourceId: identity.user.id,
+          outcome: "success",
+          orgId: identity.org.id,
+          detail: { email: assertion.email, role: "viewer", team: "default", source: "oidc" },
+        });
+      }
+      return reply.redirect(new URL(state.redirect, ctx.env.CONSOLE_BASE_URL).toString());
+    } catch (error) {
+      return fail("auth_failed", error instanceof Error ? error.message : "session creation failed");
     }
-    return reply.redirect(new URL(state.redirect, ctx.env.CONSOLE_BASE_URL).toString());
   });
 
   /** 刷新会话：有效会话则吊销旧行、滚动签发新会话并轮换 CSRF。 */

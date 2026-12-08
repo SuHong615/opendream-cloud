@@ -40,6 +40,19 @@ export const P0_MODULE_PATHS = [
   "/onboarding",
 ] as const;
 
+/**
+ * IA v3.1 P0 read-only shells. These exact routes are reachable, but their
+ * legacy descendants remain frozen so old v1 write pages cannot mount.
+ */
+export const P0_SHELL_PATHS = [
+  "/apps",
+  "/employees",
+  "/legions",
+  "/mcp",
+  "/files",
+  "/deployments",
+] as const;
+
 const P0_PUBLIC_PATHS = ["/", "/portal", "/login", "/p0-frozen"] as const;
 
 function normalizePath(pathname: string): string {
@@ -59,6 +72,7 @@ export function isP0PublicPath(pathname: string): boolean {
 
 export function isP0PathAllowed(pathname: string): boolean {
   const path = normalizePath(pathname);
+  if ((P0_SHELL_PATHS as readonly string[]).includes(path)) return true;
   return P0_MODULE_PATHS.some(
     (allowed) => path === allowed || path.startsWith(`${allowed}/`),
   );

@@ -23,6 +23,11 @@ function cookieFrom(response: { headers: Record<string, unknown> }): string {
   return list.map((item) => item.split(";")[0]!).join("; ");
 }
 
+function loginErrorCode(response: { headers: Record<string, unknown> }): string | null {
+  const location = typeof response.headers.location === "string" ? response.headers.location : "";
+  return new URL(location, "http://localhost").searchParams.get("error");
+}
+
 function addVerifiedDomain(orgId: string, customDomain: string): void {
   const now = Date.now();
   harness.ctx.sqlite
@@ -129,9 +134,11 @@ describe("M2 OIDC domain mapping / JIT", () => {
 
   test("M2-OIDC-02 unverified email and unclaimed domain are rejected and audited", async () => {
     const unverified = await oidcLogin({ email: `unverified@${domain()}`, emailVerified: false });
-    expect(unverified.statusCode).toBe(403);
+    expect(unverified.statusCode).toBe(302);
+    expect(loginErrorCode(unverified)).toBe("email_unverified");
     const unclaimed = await oidcLogin({ email: `nobody@${domain()}` });
-    expect(unclaimed.statusCode).toBe(403);
+    expect(unclaimed.statusCode).toBe(302);
+    expect(loginErrorCode(unclaimed)).toBe("domain_not_claimed");
     const admin = await devLogin(app, email("oidc-audit"));
     // Pre-authentication denials have no tenant context; assert the platform audit row directly.
     const deniedRows = harness.ctx.sqlite
@@ -148,8 +155,8 @@ describe("M2 OIDC domain mapping / JIT", () => {
     addVerifiedDomain(admin.orgId, tenantDomain);
     setScimOnly(admin.orgId, true);
     const response = await oidcLogin({ email: `scim-only@${tenantDomain}` });
-    expect(response.statusCode).toBe(403);
-    expect((response.json() as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("jit_disabled");
+    expect(response.statusCode).toBe(302);
+    expect(loginErrorCode(response)).toBe("jit_disabled");
   });
 
   test("M2-OIDC-04 multi-tenant user cannot auto-login without an org choice", async () => {
@@ -173,8 +180,8 @@ describe("M2 OIDC domain mapping / JIT", () => {
     });
     expect(inviteB.statusCode).toBe(201);
     const response = await oidcLogin({ email: address });
-    expect(response.statusCode).toBe(409);
-    expect((response.json() as { error: { details?: { reason?: string } } }).error.details?.reason).toBe("org_selection_required");
+    expect(response.statusCode).toBe(302);
+    expect(loginErrorCode(response)).toBe("org_selection_required");
   });
 });
 
