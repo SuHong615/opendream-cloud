@@ -1120,6 +1120,59 @@ describe("P0-M4b2a deployment and app entitlement control plane", () => {
     expect(crossTenantTicket.statusCode).toBe(404);
   });
 
+  test("M4B2B-ACCESS-TICKET uses dedicated Service URLs, stored fallback, and fails closed without an entrypoint", async () => {
+    const admin = await devLogin(app, email("m4b2b-ticket-admin"));
+    const teamId = defaultTeamId(admin.orgId);
+    setQuotas(admin.orgId, teamId);
+    const application = await createApp(admin, teamId);
+    const release = await createRelease(admin, application.id);
+    insertApprovedEntitlement(admin.orgId, admin.userId, teamId, application.id);
+    const deployed = await deploy(admin, application.id, release.id, DEDICATED_PROFILE);
+    expect(deployed.statusCode).toBe(201);
+    const deploymentId = (deployed.json() as { id: string }).id;
+    const dedicatedUrl = `http://${deploymentId}-svc.opencode-tenant-${admin.orgId.slice(0, 8)}.svc.cluster.local/`;
+    const runner = harness.ctx.deploymentRunner as MockDeploymentRunner;
+
+    runner.script(deploymentId, { status: "running", url: dedicatedUrl });
+    const issued = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${deploymentId}/access-ticket`,
+      headers: headers(admin),
+      payload: {},
+    });
+    expect(issued.statusCode).toBe(200);
+    expect((issued.json() as { url: string | null }).url).toBe(dedicatedUrl);
+    expect(
+      harness.ctx.sqlite.query<{ url: string | null }, [string]>("SELECT url FROM deployments WHERE id = ?")
+        .get(deploymentId)?.url,
+    ).toBe(dedicatedUrl);
+
+    runner.script(deploymentId, { status: "running", url: null });
+    const fallback = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${deploymentId}/access-ticket`,
+      headers: headers(admin),
+      payload: {},
+    });
+    expect(fallback.statusCode).toBe(200);
+    expect((fallback.json() as { url: string | null }).url).toBe(dedicatedUrl);
+
+    const noEntryApplication = await createApp(admin, teamId);
+    const noEntryRelease = await createRelease(admin, noEntryApplication.id);
+    const noEntryDeployment = await deploy(admin, noEntryApplication.id, noEntryRelease.id, SHARED_PROFILE);
+    expect(noEntryDeployment.statusCode).toBe(201);
+    const noEntryId = (noEntryDeployment.json() as { id: string }).id;
+    runner.script(noEntryId, { status: "running", url: null });
+    const unavailable = await app.inject({
+      method: "POST",
+      url: `/api/v1/deployments/${noEntryId}/access-ticket`,
+      headers: headers(admin),
+      payload: {},
+    });
+    expect(unavailable.statusCode).toBe(503);
+    expect((unavailable.json() as ErrorBody).error.code).toBe("orchestrator_unavailable");
+  });
+
   test("M4B2A-RUNNER mock is explicit and K8s/unconfigured runners fail closed", async () => {
     const mock = new MockDeploymentRunner();
     mock.script("deployment-test", { status: "degraded", reason: "scripted_degraded" });
