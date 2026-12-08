@@ -11,6 +11,7 @@ export type ReleaseStatus = "draft" | "building" | "testing" | "evaluated" | "pu
 export interface ReleaseRow {
   id: string;
   org_id: string;
+  team_id: string;
   kind: ReleaseKind;
   resource_id: string;
   version: number;
@@ -72,6 +73,7 @@ export async function insertReleaseDraft(
   ctx: AppContext,
   input: {
     orgId: string;
+    teamId: string;
     kind: ReleaseKind;
     resourceId: string;
     contentHash: string;
@@ -113,8 +115,8 @@ export async function insertReleaseDraft(
       );
       const version = Number(latest?.version ?? 0) + 1;
       await tx.run(
-        "INSERT INTO releases (id, org_id, kind, resource_id, version, content_hash, manifest, status, idempotency_key, idempotency_hash, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)",
-        [id, input.orgId, input.kind, input.resourceId, version, input.contentHash, JSON.stringify(input.manifest), input.idempotencyKey, input.idempotencyHash, input.actorId, input.now, input.now],
+        "INSERT INTO releases (id, org_id, team_id, kind, resource_id, version, content_hash, manifest, status, idempotency_key, idempotency_hash, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)",
+        [id, input.orgId, input.teamId, input.kind, input.resourceId, version, input.contentHash, JSON.stringify(input.manifest), input.idempotencyKey, input.idempotencyHash, input.actorId, input.now, input.now],
       );
       const row = await tx.get<ReleaseRow>("SELECT * FROM releases WHERE org_id = ? AND id = ?", [input.orgId, id]);
       if (!row) throw new Error("release insert failed");

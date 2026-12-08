@@ -280,7 +280,8 @@ describe("P0-M4b2a application and release control plane", () => {
       payload,
     });
     expect(first.statusCode).toBe(201);
-    const release = first.json() as { id: string; version: number; status: string; manifest: Record<string, unknown> };
+    const release = first.json() as { id: string; team_id: string; version: number; status: string; manifest: Record<string, unknown> };
+    expect(release.team_id).toBe(teamId);
     expect(release.version).toBe(1);
     expect(release.status).toBe("draft");
     expect(release.manifest.image).toBe("registry.example/app:v1");

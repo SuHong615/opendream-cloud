@@ -32,6 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_applications_org_team_status ON applications(org_
 CREATE TABLE IF NOT EXISTS releases (
   id text PRIMARY KEY,
   org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  team_id text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('employee','application','workflow','legion')),
   resource_id text NOT NULL,
   version integer NOT NULL CHECK (version > 0),
@@ -46,7 +47,8 @@ CREATE TABLE IF NOT EXISTS releases (
   updated_at bigint NOT NULL,
   deprecated_at bigint,
   UNIQUE (org_id, kind, resource_id, version),
-  UNIQUE (id, org_id)
+  UNIQUE (id, org_id),
+  FOREIGN KEY (team_id, org_id) REFERENCES teams(id, org_id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_releases_idempotency
   ON releases(org_id, kind, resource_id, idempotency_key)
@@ -216,6 +218,7 @@ BEGIN
        AND NEW.status = 'deprecated'
        AND NEW.id = OLD.id
        AND NEW.org_id = OLD.org_id
+       AND NEW.team_id = OLD.team_id
        AND NEW.kind = OLD.kind
        AND NEW.resource_id = OLD.resource_id
        AND NEW.version = OLD.version

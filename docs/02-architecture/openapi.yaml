@@ -8573,10 +8573,11 @@ components:
         status: {$ref: '#/components/schemas/ManagedApplicationStatus'}
     ManagedRelease:
       type: object
-      required: [id, org_id, kind, resource_id, version, content_hash, manifest, status, created_at, updated_at, immutable]
+      required: [id, org_id, team_id, kind, resource_id, version, content_hash, manifest, status, created_at, updated_at, immutable]
       properties:
         id: {type: string, format: uuid}
         org_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
         kind: {type: string, enum: [employee, application, workflow, legion]}
         resource_id: {type: string, format: uuid}
         version: {type: integer, minimum: 1}

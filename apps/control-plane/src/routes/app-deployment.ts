@@ -108,6 +108,7 @@ function serializeRelease(row: ReleaseRow) {
   return {
     id: row.id,
     org_id: row.org_id,
+    team_id: row.team_id,
     kind: row.kind,
     resource_id: row.resource_id,
     version: Number(row.version),
@@ -815,7 +816,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     const principal = await requireSession(ctx, request);
     requireCsrf(request, principal);
     const { id } = parseInput(appIdParams, request.params, "params");
-    await requireApplicationWrite(ctx, request, principal, id);
+    const application = await requireApplicationWrite(ctx, request, principal, id);
     await requirePermission(ctx, request, principal, "app.publish", { type: "application", id });
     const key = idempotencyKey(request);
     const body = parseInput(
@@ -831,6 +832,7 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
     try {
       created = await insertReleaseDraft(ctx, {
         orgId: principal.orgId,
+        teamId: application.team_id,
         kind: "application",
         resourceId: id,
         contentHash,
