@@ -1485,6 +1485,16 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       ? observed.url.trim()
       : null;
     const url = observedUrl ?? deployment.url;
+    if (!url || url.trim() === "") {
+      throw new ApiError({
+        code: "orchestrator_unavailable",
+        message: "deployment runner has not exposed a usable entrypoint",
+        details: {
+          runner_status: observed.status,
+          runner_reason: observed.reason ?? null,
+        },
+      });
+    }
     if (observedUrl && observedUrl !== deployment.url) {
       await updateDeploymentURL(ctx, {
         orgId: deployment.org_id,
