@@ -828,7 +828,11 @@ export function registerApplicationDeploymentRoutes(app: FastifyInstance, ctx: A
       version: published.row.version,
       changed: published.changed,
     });
-    return { release: serializeRelease(published.row), request_id: requestId, audit_id: auditId };
+    return {
+      ...serializeRelease(published.row),
+      request_id: requestId,
+      audit_id: auditId,
+    };
   });
 
   app.post("/api/v1/apps/:id/releases/:releaseId/deprecate", async (request) => {
