@@ -6661,6 +6661,343 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/mcp/connections:
+    get:
+      tags:
+      - mcp
+      operationId: listMcpConnections
+      summary: M4c MCP 连接列表（按 org/team 可见性过滤）
+      responses:
+        '200':
+          description: MCP 连接列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpConnectionView'
+                  next_cursor:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - mcp
+      operationId: createMcpConnection
+      summary: 创建 MCP 连接（org_admin；只存 auth_secret_ref 引用）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/McpConnectionWrite'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpConnectionView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/mcp/connections/{connectionId}:
+    patch:
+      tags:
+      - mcp
+      operationId: updateMcpConnection
+      summary: 更新 MCP 连接（org_admin）
+      parameters:
+      - name: connectionId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/McpConnectionWrite'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpConnectionView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - mcp
+      operationId: deleteMcpConnection
+      summary: 删除 MCP 连接（org_admin）
+      parameters:
+      - name: connectionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/mcp/connections/{connectionId}/refresh:
+    post:
+      tags:
+      - mcp
+      operationId: refreshMcpConnection
+      summary: 经 mcp-hub 拉取工具清单并幂等 upsert（不伪造工具）
+      parameters:
+      - name: connectionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 工具清单已刷新
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  connection_id:
+                    type: string
+                  refreshed:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpToolView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /api/v1/mcp/tools:
+    get:
+      tags:
+      - mcp
+      operationId: listMcpTools
+      summary: M4c MCP 工具列表（按连接可见性脱敏）
+      parameters:
+      - name: connection_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: MCP 工具列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/McpToolView'
+                  next_cursor:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/mcp/tools/{toolId}:
+    get:
+      tags:
+      - mcp
+      operationId: getMcpTool
+      summary: M4c MCP 工具详情
+      parameters:
+      - name: toolId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: MCP 工具
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpToolView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/mcp/tools/{toolId}/policy:
+    put:
+      tags:
+      - mcp
+      operationId: setMcpToolPolicy
+      summary: 设置工具策略（org_admin/security；effect allow|ask|deny）
+      parameters:
+      - name: toolId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - effect
+              - scope
+              properties:
+                effect:
+                  type: string
+                  enum:
+                  - allow
+                  - ask
+                  - deny
+                scope:
+                  type: string
+                  enum:
+                  - org
+                  - team
+                  - role
+                subject_id:
+                  type:
+                  - string
+                  - 'null'
+                  description: team_id（scope=team）或角色名（scope=role）
+                reason:
+                  type:
+                  - string
+                  - 'null'
+      responses:
+        '200':
+          description: 策略已写入
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/mcp/tools/{toolId}/invoke:
+    post:
+      tags:
+      - mcp
+      operationId: invokeMcpTool
+      summary: 调用 MCP 工具（默认拒绝；ask 返回 202 approval_required，写工具需审批记录）
+      parameters:
+      - name: toolId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                arguments:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: 调用成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - tool_id
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - allowed
+                  tool_id:
+                    type: string
+                  result: {}
+                  latency_ms:
+                    type: integer
+        '202':
+          description: 需要审批（ask）
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - tool_id
+                - approval_id
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - approval_required
+                  tool_id:
+                    type: string
+                  approval_id:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 默认拒绝 / 无策略 / 写工具缺审批
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
 components:
   securitySchemes:
     sessionCookie:
@@ -6883,7 +7220,59 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    BadGateway:
+      description: 上游不可用（`code=upstream_unavailable`）；MCP 调用不得降级为允许
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    McpConnectionView:
+      type: object
+      additionalProperties: true
+      required: [id, name, transport, state]
+      properties:
+        id: {type: string}
+        org_id: {type: string}
+        team_id: {type: [string, 'null']}
+        name: {type: string}
+        transport: {type: string, enum: [http, sse, stdio]}
+        endpoint_configured: {type: boolean}
+        auth_secret_ref_configured: {type: boolean}
+        state: {type: string, enum: [active, disabled, error]}
+        created_by: {type: string}
+        created_at: {type: integer}
+        updated_at: {type: integer}
+    McpConnectionWrite:
+      type: object
+      additionalProperties: true
+      properties:
+        name: {type: string, maxLength: 120}
+        team_id: {type: [string, 'null']}
+        transport: {type: string, enum: [http, sse, stdio]}
+        endpoint: {type: [string, 'null'], format: uri}
+        auth_secret_ref: {type: [string, 'null']}
+        state: {type: string, enum: [active, disabled, error]}
+    McpToolView:
+      type: object
+      additionalProperties: true
+      required: [id, connection_id, name, access]
+      properties:
+        id: {type: string}
+        org_id: {type: string}
+        connection_id: {type: string}
+        connection_name: {type: string}
+        name: {type: string}
+        description: {type: [string, 'null']}
+        input_schema: {type: object, additionalProperties: true}
+        access: {type: string, enum: [read, write]}
+        risk: {type: string, enum: [low, medium, high]}
+        state: {type: string, enum: [active, disabled]}
+        created_at: {type: integer}
+        updated_at: {type: integer}
     TaskState:
       type: string
       enum: [queued, running, succeeded, failed, cancelled]
@@ -7047,6 +7436,9 @@ components:
       - orchestrator_unavailable
       - model_gateway_unavailable
       - upstream_error
+      - mcp_tool_denied
+      - approval_required
+      - upstream_unavailable
     ErrorReason:
       type: string
       description: "领域原因（两层错误模型的第二层）：`PRD/JOURNEYS` 的大写产品码 → lower_snake。\n示例映射：`AUTH_SESSION_EXPIRED`→`auth_session_expired`、`AUTHZ_FORBIDDEN`→`authz_forbidden`、\n\
@@ -7116,6 +7508,9 @@ components:
       - wf_compensation_failed
       - deployment_not_running
       - task_quota_exceeded
+      - mcp_tool_denied
+      - approval_required
+      - upstream_unavailable
     Error:
       type: object
       required:

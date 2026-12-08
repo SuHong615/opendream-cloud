@@ -48,6 +48,11 @@ export function statusFor(code: ApiErrorCode): number {
       return 429;
     case "rate_limited":
       return 429;
+    case "mcp_tool_denied":
+    case "approval_required":
+      return 403;
+    case "upstream_unavailable":
+      return 502;
     case "unsupported_media_type":
       return 415;
     case "payload_too_large":

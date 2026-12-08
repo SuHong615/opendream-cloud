@@ -22,6 +22,7 @@ import { ApiError, badRequest, conflict, gateBlocked, notFound, pageOf, unauthor
 import { hashToken, signVersion } from "./store";
 import { probeServer } from "./probe";
 import { handleBindingProxy, handleGatewayRpc, authOfToken, resolveServerForGateway, type RpcRequest } from "./proxy";
+import type { McpTicketClaims } from "./tickets";
 
 export interface RouteSpec {
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
@@ -85,6 +86,9 @@ export const INTERNAL_ROUTES: ReadonlyArray<{ method: string; path: string }> = 
   { method: "POST", path: "/internal/mcp/webhooks/health" },
   { method: "PUT", path: "/internal/mcp/servers/:serverId/tool-policy" },
   { method: "POST", path: "/internal/mcp/jti:revoke" },
+  // P0-M4c control-plane -> hub: catalogue refresh and ticketed tool invocation.
+  { method: "POST", path: "/internal/mcp/connections/tools" },
+  { method: "POST", path: "/internal/mcp/tools/invoke" },
 ];
 
 function serverOf(ctx: AppContext, orgId: string, serverId: string): McpServerRecord {
@@ -957,6 +961,137 @@ export function registerInternalRoutes(app: FastifyInstance, ctx: AppContext): v
     const body = z.object({ jti: z.string().min(1), ttl_seconds: z.number().int().min(1).max(3600).default(300) }).parse(request.body);
     ctx.tickets.revokeJti(body.jti, body.ttl_seconds);
     return reply.send({ revoked: true, jti: body.jti, ttl_seconds: body.ttl_seconds });
+  });
+
+  // ---------------- P0-M4c: control-plane connection catalogue + ticketed invocation
+  const requireInternalToken = (request: { headers: Record<string, unknown> }) => {
+    if (!ctx.env.MCP_INTERNAL_TOKEN) return;
+    const token = request.headers["x-oc-internal-token"];
+    if (typeof token !== "string" || token !== ctx.env.MCP_INTERNAL_TOKEN) throw unauthorized("invalid internal token");
+  };
+
+  /** `env:NAME` references are resolved inside the hub; plaintext never reaches the control plane. */
+  const resolveSecretRef = (ref: string | null | undefined): string | undefined => {
+    if (!ref) return undefined;
+    if (ref.startsWith("env:")) return process.env[ref.slice(4)];
+    return undefined;
+  };
+
+  app.post("/internal/mcp/connections/tools", async (request) => {
+    requireInternalToken(request);
+    const body = z
+      .object({
+        connection_id: z.string().min(1),
+        transport: z.enum(["http", "sse", "stdio"]),
+        endpoint: z.string().url().nullable().optional(),
+        auth_secret_ref: z.string().nullable().optional(),
+      })
+      .parse(request.body);
+    if (body.transport === "stdio") {
+      throw new ApiError({ code: "precondition_failed", status: 424, message: "stdio connections are not enabled in M4c", details: { reason: "transport_unsupported" } });
+    }
+    if (!body.endpoint) {
+      throw new ApiError({ code: "precondition_failed", status: 424, message: "connection endpoint missing", details: { reason: "endpoint_missing" } });
+    }
+    if (ctx.env.PROXY_MODE !== "http") {
+      // Fail closed: synthetic mode must never fabricate a tool catalogue.
+      throw new ApiError({ code: "precondition_failed", status: 424, message: "upstream probing is disabled", details: { reason: "probe_disabled" } });
+    }
+    const secret = resolveSecretRef(body.auth_secret_ref);
+    let response: Response;
+    try {
+      response = await fetch(body.endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: "m4c-tools-list", method: "tools/list", params: {} }),
+        signal: AbortSignal.timeout(ctx.env.HEALTH_TIMEOUT_MS),
+      });
+    } catch {
+      throw new ApiError({ code: "service_unavailable", status: 502, message: "upstream_unavailable", details: { reason: "network_error" } });
+    }
+    const payload = (await response.json().catch(() => null)) as { result?: { tools?: unknown }; error?: unknown } | null;
+    if (!response.ok || !payload || payload.error || !Array.isArray(payload.result?.tools)) {
+      throw new ApiError({ code: "service_unavailable", status: 502, message: "upstream_unavailable", details: { reason: "invalid_upstream_response" } });
+    }
+    const tools = (payload.result.tools as Array<Record<string, unknown>>).map((tool) => {
+      const readOnly = tool.readOnly === true || (tool.annotations as Record<string, unknown> | undefined)?.readOnlyHint === true;
+      const destructive =
+        (tool.annotations as Record<string, unknown> | undefined)?.destructiveHint === true ||
+        (tool.annotations as Record<string, unknown> | undefined)?.destructive === true;
+      const inputSchema = tool.inputSchema;
+      return {
+        name: String(tool.name ?? ""),
+        description: typeof tool.description === "string" ? tool.description : null,
+        input_schema: inputSchema && typeof inputSchema === "object" ? inputSchema : {},
+        access: readOnly ? "read" : "write",
+        risk: destructive ? "high" : readOnly ? "low" : "medium",
+      };
+    }).filter((tool) => tool.name.length > 0);
+    return { connection_id: body.connection_id, tools, request_id: String(request.headers["x-request-id"] ?? "") };
+  });
+
+  app.post("/internal/mcp/tools/invoke", async (request) => {
+    const authorization = typeof request.headers.authorization === "string" ? request.headers.authorization : "";
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (!token) throw unauthorized("missing mcp ticket");
+    let claims: McpTicketClaims;
+    try {
+      claims = ctx.tickets.verify(token);
+    } catch (error) {
+      throw unauthorized(error instanceof Error ? `invalid mcp ticket: ${error.message}` : "invalid mcp ticket");
+    }
+    const body = z
+      .object({
+        org_id: z.string().min(1),
+        connection_id: z.string().min(1),
+        tool_id: z.string().min(1),
+        tool_name: z.string().min(1),
+        endpoint: z.string().url().nullable().optional(),
+        transport: z.enum(["http", "sse", "stdio"]).optional(),
+        arguments: z.record(z.unknown()).optional(),
+      })
+      .parse(request.body);
+    // Ticket must agree with the org/connection/tool in the request; mismatch is a hard denial.
+    if (claims.org !== body.org_id) {
+      throw new ApiError({ code: "forbidden", status: 403, message: "ticket tenant mismatch", details: { reason: "tenant_mismatch" } });
+    }
+    if (claims.server_id !== body.connection_id || claims.server_version !== body.tool_id) {
+      throw new ApiError({ code: "forbidden", status: 403, message: "ticket tool mismatch", details: { reason: "tool_mismatch" } });
+    }
+    if (!claims.scope.includes(body.tool_name)) {
+      throw new ApiError({ code: "forbidden", status: 403, message: "ticket scope mismatch", details: { reason: "tool_not_allowed" } });
+    }
+    if (!body.endpoint) {
+      throw new ApiError({ code: "precondition_failed", status: 424, message: "connection endpoint missing", details: { reason: "endpoint_missing" } });
+    }
+    if (ctx.env.PROXY_MODE !== "http") {
+      throw new ApiError({ code: "precondition_failed", status: 424, message: "upstream invocation is disabled", details: { reason: "proxy_disabled" } });
+    }
+    let response: Response;
+    try {
+      response = await fetch(body.endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: String(request.headers["x-request-id"] ?? "m4c-invoke"),
+          method: "tools/call",
+          params: { name: body.tool_name, arguments: body.arguments ?? {} },
+        }),
+        signal: AbortSignal.timeout(ctx.env.UPSTREAM_TIMEOUT_MS),
+      });
+    } catch {
+      throw new ApiError({ code: "service_unavailable", status: 502, message: "upstream_unavailable", details: { reason: "network_error" } });
+    }
+    const payload = (await response.json().catch(() => null)) as { result?: unknown; error?: unknown } | null;
+    if (!response.ok || !payload || payload.error) {
+      throw new ApiError({ code: "service_unavailable", status: 502, message: "upstream_unavailable", details: { reason: "invalid_upstream_response" } });
+    }
+    return { result: payload.result ?? null };
   });
 }
 

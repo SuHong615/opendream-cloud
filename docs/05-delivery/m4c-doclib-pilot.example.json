@@ -1,0 +1,30 @@
+{
+  "description": "P0-M4c document-library pilot. Replace <DOCLIB_MCP_ENDPOINT> with the real streamable-HTTP MCP endpoint (or a mock mcp-hub). Read tools are explicitly allowed; the write tool defaults to ask so it stays behind the P1 approval flow.",
+  "connection": {
+    "name": "doclib-pilot",
+    "team_id": null,
+    "transport": "http",
+    "endpoint": "<DOCLIB_MCP_ENDPOINT>",
+    "auth_secret_ref": "env:DOCLIB_MCP_TOKEN"
+  },
+  "policies": [
+    {
+      "tool": "search_docs",
+      "effect": "allow",
+      "scope": "org",
+      "reason": "document-library pilot: retrieval is read-only"
+    },
+    {
+      "tool": "read_doc",
+      "effect": "allow",
+      "scope": "org",
+      "reason": "document-library pilot: document read is read-only"
+    },
+    {
+      "tool": "write_doc",
+      "effect": "ask",
+      "scope": "org",
+      "reason": "document-library pilot: writes require the P1 approval flow"
+    }
+  ]
+}

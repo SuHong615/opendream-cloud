@@ -55,6 +55,11 @@ export const API_ERROR_CODES = [
   "orchestrator_unavailable",
   "model_gateway_unavailable",
   "upstream_error",
+  // P0-M4c MCP gateway: tool-level authorization outcomes are first-class so callers never
+  // have to guess whether a 403 was a policy denial or a pending approval.
+  "mcp_tool_denied",
+  "approval_required",
+  "upstream_unavailable",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
@@ -97,6 +102,9 @@ export const ERROR_REASONS = [
   "retention_active",
   "deployment_not_running",
   "task_quota_exceeded",
+  "mcp_tool_denied",
+  "approval_required",
+  "upstream_unavailable",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 

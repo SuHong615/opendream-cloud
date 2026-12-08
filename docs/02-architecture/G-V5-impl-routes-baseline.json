@@ -41,6 +41,10 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/mcp/connections/{x}"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/model-providers/{x}"
   },
   {
@@ -377,6 +381,18 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/mcp/connections"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/mcp/tools"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/mcp/tools/{x}"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/me"
   },
   {
@@ -678,6 +694,10 @@
   {
     "method": "PATCH",
     "path": "/api/v1/mcp-servers/{x}"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/mcp/connections/{x}"
   },
   {
     "method": "PATCH",
@@ -1021,6 +1041,18 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/mcp/connections"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/mcp/connections/{x}/refresh"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/mcp/tools/{x}/invoke"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/model-policies"
   },
   {
@@ -1221,6 +1253,10 @@
   },
   {
     "method": "POST",
+    "path": "/internal/mcp/connections/tools"
+  },
+  {
+    "method": "POST",
     "path": "/internal/mcp/jti{x}"
   },
   {
@@ -1234,6 +1270,10 @@
   {
     "method": "POST",
     "path": "/internal/mcp/servers/{x}/test-connection"
+  },
+  {
+    "method": "POST",
+    "path": "/internal/mcp/tools/invoke"
   },
   {
     "method": "POST",
@@ -1282,6 +1322,10 @@
   {
     "method": "PUT",
     "path": "/api/v1/mcp-servers/{x}/tool-policy"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/mcp/tools/{x}/policy"
   },
   {
     "method": "PUT",
