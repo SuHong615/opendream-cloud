@@ -5,7 +5,8 @@
 - 实现 head：`032784b020a5e946bc71d08bd8dd73cac5dccbd6`
 - 验收修订分支：`p0/m4b2a-acceptance-handoff`
 - 实现基线：`origin/main@5eb9199`
-- 验收修订基线：`origin/main@d0a1ac8`
+- 验收修订创建基线：`origin/main@d0a1ac8`
+- 验收修订 PR base：`origin/main@213e9f`
 - 迁移：PostgreSQL `0020_p0_m4b2a_app_deployment.sql`，SQLite `0018_p0_m4b2a_app_deployment.sql`
 - 编号原因：main 已到 PG 0018 / SQLite 0016，M4b1 占用 PG 0019 / SQLite 0017，因此本任务顺延到 PG 0020 / SQLite 0018。
 - 结论：**M4b2a 范围内通过**。产品验收决定将 D3、E7、C4 转交 P1 Task/Run/Artifact，M4b2a 保留并通过现行 Deployment gate、状态机与 Release 不可变性；F5 以候选 diff 事实判 PASS，范围内无待决项。
