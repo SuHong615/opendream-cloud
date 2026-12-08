@@ -48,7 +48,7 @@ describe("MCP 契约（v2 FROZEN + v3 MVP allowlist）", () => {
 
   test("MCP-CONTRACT-03 内部端点不进入公开路由", () => {
     expect(ROUTES.filter((route) => route.path.startsWith("/internal/"))).toEqual([]);
-    expect(INTERNAL_ROUTES).toHaveLength(10);
+    expect(INTERNAL_ROUTES).toHaveLength(12);
     for (const route of INTERNAL_ROUTES) expect(route.path.startsWith("/internal/")).toBe(true);
   });
 

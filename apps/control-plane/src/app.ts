@@ -27,6 +27,7 @@ import { registerCapabilityRoutes } from "./routes/capabilities";
 import { registerApiKeyRoutes } from "./routes/api-keys";
 import { registerModelRoutes } from "./routes/models";
 import { registerMcpRoutes } from "./routes/mcp";
+import { registerMcpGatewayRoutes } from "./routes/mcp-gateway";
 import { registerAppRoutes } from "./routes/apps";
 import { registerApplicationDeploymentRoutes } from "./routes/app-deployment";
 import { registerTaskRoutes } from "./routes/tasks";
@@ -165,6 +166,16 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/mcp-bindings/:bindingId/ticket" },
   { method: "GET", path: "/api/v1/mcp-oauth/callback" },
   { method: "GET", path: "/api/v1/mcp-call-logs" },
+  // P0-M4c MCP connection / tool / policy / invocation control plane (default deny)
+  { method: "GET", path: "/api/v1/mcp/connections" },
+  { method: "POST", path: "/api/v1/mcp/connections" },
+  { method: "PATCH", path: "/api/v1/mcp/connections/:connectionId" },
+  { method: "DELETE", path: "/api/v1/mcp/connections/:connectionId" },
+  { method: "POST", path: "/api/v1/mcp/connections/:connectionId/refresh" },
+  { method: "GET", path: "/api/v1/mcp/tools" },
+  { method: "GET", path: "/api/v1/mcp/tools/:toolId" },
+  { method: "PUT", path: "/api/v1/mcp/tools/:toolId/policy" },
+  { method: "POST", path: "/api/v1/mcp/tools/:toolId/invoke" },
   // v3 App Center 闂ㄩ潰锛堣矾寰勯€氶厤杞彂 app-center锛汚CL 鍦?app-center锛?
   { method: "GET", path: "/api/v1/apps" },
   { method: "POST", path: "/api/v1/apps" },
@@ -453,6 +464,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerApiKeyRoutes(app, ctx);
   registerModelRoutes(app, ctx);
   registerMcpRoutes(app, ctx);
+  registerMcpGatewayRoutes(app, ctx);
   registerApplicationDeploymentRoutes(app, ctx);
   registerTaskRoutes(app, ctx);
   registerAppRoutes(app, ctx);
