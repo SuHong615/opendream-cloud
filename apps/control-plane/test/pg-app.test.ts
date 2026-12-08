@@ -36,6 +36,12 @@ let tenantA: AuthSession;
 let tenantB: AuthSession;
 let workspaceId = "";
 let jitDomain = "";
+const INTERNAL_TOKEN = "pg-p1-internal-service-token-0123456789";
+const SHARED_PROFILE = "00000000-0000-0000-0000-000000000101";
+
+function serviceHeaders(idempotencyKey: string): Record<string, string> {
+  return { authorization: `Bearer ${INTERNAL_TOKEN}`, "idempotency-key": idempotencyKey };
+}
 
 function cookieFrom(response: { headers: Record<string, unknown> }): string {
   const raw = response.headers["set-cookie"];
@@ -94,6 +100,7 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
       SESSION_SECRET: "test-session-secret-0123456789",
       APIKEY_PEPPER: "test-apikey-pepper-0123456789",
       TICKET_SECRET: "test-ticket-secret-0123456789",
+      INTERNAL_SERVICE_TOKEN: INTERNAL_TOKEN,
       OPENCODE_CONFIG_OUT: join(dir, "opencode.json"),
     });
     const built = await buildApp({ env, quiet: process.env.OC_TEST_DEBUG !== "1" });
@@ -355,6 +362,191 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     });
     expect(audits).toBeGreaterThanOrEqual(1);
   });
+  test("P1 internal Task/Run/Artifact callbacks return inserted rows under FORCE RLS", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const owner = await devLogin(app, `pg-p1-owner-${suffix}@example.com`);
+
+    const team = await admin(async (client) => {
+      const result = await client.query<{ id: string }>(
+        "SELECT id FROM teams WHERE org_id = $1 AND is_default = TRUE LIMIT 1",
+        [owner.orgId],
+      );
+      return result.rows[0]?.id;
+    });
+    expect(team).toBeDefined();
+
+    const createdApp = await app.inject({
+      method: "POST",
+      url: "/api/v1/apps",
+      headers: headers(owner),
+      payload: { team_id: team, name: `PG P1 Task App ${suffix}`, visibility: "team" },
+    });
+    expect(createdApp.statusCode).toBe(201);
+    const appId = (createdApp.json() as { id: string }).id;
+
+    const createdRelease = await app.inject({
+      method: "POST",
+      url: `/api/v1/apps/${appId}/releases`,
+      headers: { ...headers(owner), "idempotency-key": `pg-p1-release-${suffix}` },
+      payload: { manifest: { image: `pg-p1-${suffix}`, run: "bun index.ts" } },
+    });
+    expect(createdRelease.statusCode).toBe(201);
+    const releaseId = (createdRelease.json() as { id: string }).id;
+    const published = await app.inject({
+      method: "POST",
+      url: `/api/v1/apps/${appId}/releases/${releaseId}/publish`,
+      headers: headers(owner),
+      payload: {},
+    });
+    expect(published.statusCode).toBe(200);
+
+    const createdDeployment = await app.inject({
+      method: "POST",
+      url: `/api/v1/apps/${appId}/deployments`,
+      headers: { ...headers(owner), "idempotency-key": `pg-p1-deploy-${suffix}` },
+      payload: { release_id: releaseId, runtime_profile_id: SHARED_PROFILE },
+    });
+    expect(createdDeployment.statusCode).toBe(201);
+    const deployment = createdDeployment.json() as { id: string; status: string; release_id: string };
+    expect(deployment.status).toBe("running");
+    expect(deployment.release_id).toBe(releaseId);
+
+    const now = Date.now();
+    await ctx.dbPort.withTenant(
+      owner.orgId,
+      async (tx) => {
+        await tx.run(
+          `INSERT INTO app_entitlements
+             (id, org_id, user_id, team_id, app_id, state, requested_at, decided_at, decided_by,
+              expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'approved', ?, ?, ?, NULL, ?, ?)`,
+          [crypto.randomUUID(), owner.orgId, owner.userId, team, appId, now, now, owner.userId, now, now],
+        );
+      },
+      { userId: owner.userId },
+    );
+
+    const createdTask = await app.inject({
+      method: "POST",
+      url: "/api/v1/tasks",
+      headers: headers(owner),
+      payload: { app_id: appId, team_id: team, input: { prompt: "pg-rls" } },
+    });
+    expect(createdTask.statusCode).toBe(201);
+    const task = createdTask.json() as { id: string; release_id: string; deployment_id: string; state: string };
+    expect(task.release_id).toBe(releaseId);
+    expect(task.deployment_id).toBe(deployment.id);
+    expect(task.state).toBe("queued");
+
+    const runKey = `pg-p1-run-${crypto.randomUUID()}`;
+    const createRun = await app.inject({
+      method: "POST",
+      url: `/internal/tasks/${task.id}/runs`,
+      headers: serviceHeaders(runKey),
+      payload: { worker: "mock" },
+    });
+    expect(createRun.statusCode).toBe(201);
+    const run = createRun.json() as {
+      id: string;
+      task_id: string;
+      release_id: string;
+      state: string;
+      created_at: string;
+      updated_at: string;
+    };
+    expect(run.id).toBeTruthy();
+    expect(run.task_id).toBe(task.id);
+    expect(run.release_id).toBe(releaseId);
+    expect(run.state).toBe("queued");
+    expect(run.created_at).toBeTruthy();
+    expect(run.updated_at).toBeTruthy();
+
+    const replayedRun = await app.inject({
+      method: "POST",
+      url: `/internal/tasks/${task.id}/runs`,
+      headers: serviceHeaders(runKey),
+      payload: { worker: "mock" },
+    });
+    expect(replayedRun.statusCode).toBe(200);
+    expect(replayedRun.headers["idempotency-replayed"]).toBe("true");
+    expect((replayedRun.json() as { id: string }).id).toBe(run.id);
+
+    const running = await app.inject({
+      method: "POST",
+      url: `/internal/runs/${run.id}/status`,
+      headers: serviceHeaders(`pg-p1-running-${crypto.randomUUID()}`),
+      payload: { state: "running", usage: { cpu_ms: 7 } },
+    });
+    expect(running.statusCode).toBe(200);
+    expect((running.json() as { task_state: string }).task_state).toBe("running");
+
+    const succeeded = await app.inject({
+      method: "POST",
+      url: `/internal/runs/${run.id}/status`,
+      headers: serviceHeaders(`pg-p1-succeeded-${crypto.randomUUID()}`),
+      payload: { state: "succeeded", usage: { cpu_ms: 9 } },
+    });
+    expect(succeeded.statusCode).toBe(200);
+    expect((succeeded.json() as { task_state: string }).task_state).toBe("succeeded");
+
+    const artifactKey = `pg-p1-artifact-${crypto.randomUUID()}`;
+    const artifactPayload = {
+      kind: "report",
+      storage_ref: `s3://pg-p1/${suffix}/report.json`,
+      sha256: "c".repeat(64),
+      size: 17,
+    };
+    const createdArtifact = await app.inject({
+      method: "POST",
+      url: `/internal/runs/${run.id}/artifacts`,
+      headers: serviceHeaders(artifactKey),
+      payload: artifactPayload,
+    });
+    expect(createdArtifact.statusCode).toBe(201);
+    const artifact = createdArtifact.json() as { id: string; task_id: string; run_id: string };
+    expect(artifact.task_id).toBe(task.id);
+    expect(artifact.run_id).toBe(run.id);
+
+    const replayedArtifact = await app.inject({
+      method: "POST",
+      url: `/internal/runs/${run.id}/artifacts`,
+      headers: serviceHeaders(artifactKey),
+      payload: artifactPayload,
+    });
+    expect(replayedArtifact.statusCode).toBe(200);
+    expect(replayedArtifact.headers["idempotency-replayed"]).toBe("true");
+    expect((replayedArtifact.json() as { id: string }).id).toBe(artifact.id);
+
+    const lineage = await admin(async (client) => {
+      const taskRow = await client.query<{ state: string; release_id: string }>(
+        "SELECT state, release_id FROM tasks WHERE id = $1 AND org_id = $2",
+        [task.id, owner.orgId],
+      );
+      const runRow = await client.query<{ id: string; task_id: string; state: string; release_id: string }>(
+        "SELECT id, task_id, state, release_id FROM task_runs WHERE id = $1 AND org_id = $2",
+        [run.id, owner.orgId],
+      );
+      const artifactRow = await client.query<{ task_id: string; run_id: string }>(
+        "SELECT task_id, run_id FROM task_artifacts WHERE id = $1 AND org_id = $2",
+        [artifact.id, owner.orgId],
+      );
+      const events = await client.query<{ state: string }>(
+        "SELECT state FROM task_events WHERE task_id = $1 AND org_id = $2 ORDER BY created_at ASC",
+        [task.id, owner.orgId],
+      );
+      return {
+        task: taskRow.rows[0],
+        run: runRow.rows[0],
+        artifact: artifactRow.rows[0],
+        eventStates: events.rows.map((row) => row.state),
+      };
+    });
+    expect(lineage.task).toEqual({ state: "succeeded", release_id: releaseId });
+    expect(lineage.run).toEqual({ id: run.id, task_id: task.id, state: "succeeded", release_id: releaseId });
+    expect(lineage.artifact).toEqual({ task_id: task.id, run_id: run.id });
+    expect(lineage.eventStates).toEqual(expect.arrayContaining(["queued", "running", "succeeded"]));
+  }, 60_000);
+
   test("OIDC domain mapping + JIT runs under RLS and identity-level users policy", async () => {
     const address = `pg-jit-${crypto.randomUUID().slice(0, 6)}@${jitDomain}`;
     const cookie = await mockOidcLogin(address);

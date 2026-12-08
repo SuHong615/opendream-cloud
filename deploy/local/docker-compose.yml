@@ -37,6 +37,9 @@ services:
       SESSION_SECRET: local-session-secret-change-me
       APIKEY_PEPPER: local-apikey-pepper-change-me
       TICKET_SECRET: local-ticket-secret-change-me
+      # Local/demo only. Production must inject a real secret; when unset the internal
+      # Task/Run/Artifact callbacks are treated as non-existent (404) and the work chain stops.
+      INTERNAL_SERVICE_TOKEN: local-internal-service-token-change-me
       OPENCODE_CONFIG_OUT: /shared/opencode.json
       MODEL_PROVIDER_TEST_TIMEOUT_MS: "10000"
       MODEL_SECRET_KEY: local-model-secret-change-me-32chars
