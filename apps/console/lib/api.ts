@@ -44,7 +44,13 @@ import type {
   DhSession,
   DhVoice,
 } from "@/lib/digital-human-types";
-import type { AppCenterApp, DeploymentRecord } from "@/lib/app-deployment-types";
+import type {
+  AppCenterApp,
+  DeploymentRecord,
+  McpConnectionSummary,
+  RuntimeProfileSummary,
+  TaskSummary,
+} from "@/lib/app-deployment-types";
 import type {
   EvalDataset,
   EvalEvaluator,
@@ -371,6 +377,24 @@ export const api = {
   async listDeployments() {
     return request<{ items: DeploymentRecord[]; next_cursor?: string | null }>(
       `${base}/deployments?limit=100`,
+    );
+  },
+
+  async listTasks() {
+    return request<{ items: TaskSummary[]; next_cursor?: string | null }>(
+      `${base}/tasks?limit=20`,
+    );
+  },
+
+  async listMcpConnections() {
+    return request<{ items: McpConnectionSummary[]; next_cursor?: string | null }>(
+      `${base}/mcp/connections`,
+    );
+  },
+
+  async listRuntimeProfiles() {
+    return request<{ items: RuntimeProfileSummary[]; next_cursor?: string | null }>(
+      `${base}/runtime-profiles`,
     );
   },
 

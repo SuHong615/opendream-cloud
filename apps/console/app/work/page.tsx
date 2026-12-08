@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import type { AppCenterApp } from "@/lib/app-deployment-types";
+import type { AppCenterApp, TaskSummary } from "@/lib/app-deployment-types";
 
 const ENTRIES = [
   {
@@ -39,6 +39,7 @@ const ENTRIES = [
 
 export default function WorkPage() {
   const [apps, setApps] = useState<AppCenterApp[]>([]);
+  const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(null);
 
@@ -46,8 +47,12 @@ export default function WorkPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.listAppCenterApps();
-      setApps(response.items);
+      const [appsResponse, tasksResponse] = await Promise.all([
+        api.listAppCenterApps(),
+        api.listTasks().catch(() => ({ items: [] as TaskSummary[] })),
+      ]);
+      setApps(appsResponse.items);
+      setTasks(tasksResponse.items);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
       setApps([]);
@@ -91,6 +96,33 @@ export default function WorkPage() {
               <p className="mt-2 text-sm leading-relaxed text-fg-secondary">{entry.description}</p>
             </Link>
           ))}
+        </section>
+
+        <section className="mt-8" aria-labelledby="work-tasks-heading">
+          <h2 id="work-tasks-heading" className="text-md font-semibold">最近的任务</h2>
+          {tasks.length === 0 ? (
+            <div className="mt-4">
+              <EmptyState
+                title="还没有任务"
+                description="从应用中心发起的工作会出现在这里；发起入口随 P1 开放，当前只读。"
+                testId="work-tasks-empty"
+              />
+            </div>
+          ) : (
+            <ul className="mt-4 space-y-2" aria-label="最近任务">
+              {tasks.slice(0, 6).map((task) => (
+                <li key={task.id} className="oc-card flex items-center justify-between gap-3 px-4 py-3" data-testid="work-task-row">
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs text-fg-tertiary">{task.id.slice(0, 8)}</div>
+                    <div className="mt-0.5 truncate text-sm text-fg-secondary">
+                      app {String(task.app_id ?? "").slice(0, 8)} · release {String(task.release_id ?? "").slice(0, 8)}
+                    </div>
+                  </div>
+                  <span className="oc-badge">{task.state}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section className="mt-8" aria-labelledby="work-apps-heading">

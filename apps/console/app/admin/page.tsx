@@ -4,8 +4,10 @@
 // Copyright 2026 suhong
 // Author: suhong
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Banner } from "@/components/ui";
+import { api } from "@/lib/api";
 
 const SECTIONS = [
   {
@@ -44,6 +46,21 @@ const SECTIONS = [
 ] as const;
 
 export default function AdminPage() {
+  const [connections, setConnections] = useState<number | null>(null);
+  const [running, setRunning] = useState<number | null>(null);
+  const [deployments, setDeployments] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.listMcpConnections().then((response) => { if (!cancelled) setConnections(response.items.length); }).catch(() => undefined);
+    void api.listDeployments().then((response) => {
+      if (cancelled) return;
+      setDeployments(response.items.length);
+      setRunning(response.items.filter((item) => item.status === "running").length);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
   return (
     <AppShell>
       <div className="oc-page" data-testid="admin-page">
@@ -61,6 +78,21 @@ export default function AdminPage() {
         <Banner tone="info" testId="admin-readonly-banner">
           本页按角色权限渲染入口；无权限的模块在侧栏与页面上都不会出现，服务端仍会独立校验。
         </Banner>
+
+        <section className="mt-6 grid gap-3 sm:grid-cols-3" aria-label="治理概览" data-testid="admin-overview">
+          <div className="oc-card px-4 py-3">
+            <div className="text-2xs text-fg-tertiary">MCP 连接</div>
+            <div className="mt-1 text-lg font-semibold" data-testid="admin-mcp-connections">{connections === null ? "—" : connections}</div>
+          </div>
+          <div className="oc-card px-4 py-3">
+            <div className="text-2xs text-fg-tertiary">Deployment</div>
+            <div className="mt-1 text-lg font-semibold" data-testid="admin-deployments">{deployments === null ? "—" : deployments}</div>
+          </div>
+          <div className="oc-card px-4 py-3">
+            <div className="text-2xs text-fg-tertiary">运行中</div>
+            <div className="mt-1 text-lg font-semibold" data-testid="admin-running">{running === null ? "—" : running}</div>
+          </div>
+        </section>
 
         <section className="mt-6 grid gap-4 md:grid-cols-2" aria-label="治理入口">
           {SECTIONS.map((section) => (

@@ -41,3 +41,41 @@ export interface DeploymentRecord {
   updated_at: string | null;
   deleted_at: string | null;
 }
+
+/** P1 task summary returned by GET /api/v1/tasks. */
+export interface TaskSummary {
+  id: string;
+  org_id: string;
+  team_id: string;
+  app_id: string;
+  deployment_id: string;
+  release_id: string;
+  created_by: string;
+  state: string;
+  request_id: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** M4c MCP connection summary returned by GET /api/v1/mcp/connections. */
+export interface McpConnectionSummary {
+  id: string;
+  org_id: string;
+  team_id: string | null;
+  name: string;
+  transport: string;
+  endpoint_configured: boolean;
+  auth_secret_ref_configured: boolean;
+  state: string;
+  created_at: number | string | null;
+  updated_at: number | string | null;
+}
+
+/** M4b2a runtime profile summary returned by GET /api/v1/runtime-profiles. */
+export interface RuntimeProfileSummary {
+  id: string;
+  name: string;
+  mode: "shared" | "dedicated";
+  status: string;
+  platform_managed: boolean;
+}
