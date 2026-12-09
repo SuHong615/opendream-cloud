@@ -126,6 +126,10 @@ export const ORG_ADMIN_PERMISSIONS = [
   "work.task.cancel",
   "work.artifact.read",
   "work.artifact.share",
+  // P0-M6 cross-device: device registration, tenant-scope device management, notification feed.
+  "device.register",
+  "device.manage",
+  "notify.read",
 ] as const;
 
 export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> = {
@@ -187,6 +191,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.task.cancel",
     "work.artifact.read",
     "work.artifact.share",
+    "device.register",
+    "notify.read",
   ],
   builder: [
     "org.read",
@@ -225,6 +231,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.task.cancel",
     "work.artifact.read",
     "work.artifact.share",
+    "device.register",
+    "notify.read",
   ],
   operator: [
     "org.read",
@@ -265,6 +273,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.task.create",
     "work.task.cancel",
     "work.artifact.read",
+    "device.register",
+    "notify.read",
   ],
   auditor: [
     "org.read",
@@ -283,6 +293,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "capability.read",
     "work.task.read",
     "work.artifact.read",
+    "notify.read",
   ],
 };
 

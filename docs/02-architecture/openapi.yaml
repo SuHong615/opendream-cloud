@@ -80,6 +80,12 @@ tags:
   description: 数字人（v3）
 - name: workflow
   description: 工作流与人工任务（v3）
+- name: devices
+  description: 跨端设备注册、撤销与租户范围设备视图（P0-M6）
+- name: notifications
+  description: 云侧权威通知源，设备只读消费（P0-M6）
+- name: approvals
+  description: 待审批只读聚合（应用权益 + MCP 写工具）（P0-M6）
 security:
 - sessionCookie: []
 - bearerAuth: []
@@ -6998,6 +7004,126 @@ paths:
           $ref: '#/components/responses/NotFound'
         '502':
           $ref: '#/components/responses/BadGateway'
+  /api/v1/devices:
+    post:
+      tags: [devices]
+      operationId: registerDevice
+      summary: Register a desktop/mobile/web device for the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceRegisterRequest'}
+      responses:
+        '201':
+          description: Registered device plus a one-time pairing code
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistration'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List devices visible to the current principal
+      parameters:
+      - {name: state, in: query, schema: {type: string, enum: [active, revoked]}}
+      - {name: user_id, in: query, schema: {type: string, format: uuid}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Device page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/devices/{deviceId}/revoke:
+    parameters:
+    - {name: deviceId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [devices]
+      operationId: revokeDevice
+      summary: Revoke a device and every session bound to it
+      responses:
+        '200':
+          description: Revoked device and revoked session count
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRevocation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: List the cloud-authoritative notification feed
+      parameters:
+      - {name: unread, in: query, schema: {type: string, enum: ['0', '1', 'true', 'false']}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Notification page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/notifications/read-all:
+    post:
+      tags: [notifications]
+      operationId: markAllNotificationsRead
+      summary: Mark every unread notification of the current user read
+      responses:
+        '200':
+          description: Number of notifications that were newly marked read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, read_at]
+                properties:
+                  updated: {type: integer}
+                  read_at: {type: string, format: date-time}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/notifications/{notificationId}/read:
+    parameters:
+    - {name: notificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [notifications]
+      operationId: markNotificationRead
+      summary: Mark one of the current user's notifications read (idempotent)
+      responses:
+        '200':
+          description: The notification with its read timestamp
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Notification'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: Aggregate pending app and MCP approvals (read-only)
+      parameters:
+      - {name: source, in: query, schema: {type: string, enum: [app_entitlement, mcp_tool]}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Pending approval page; decisions stay on the original write endpoints
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 components:
   securitySchemes:
     sessionCookie:
@@ -11863,3 +11989,86 @@ components:
       required:
       - tool_name
       - effect
+    Device:
+      type: object
+      required: [id, platform, name, state, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        platform: {type: string, enum: [desktop, mobile, web]}
+        name: {type: string}
+        state: {type: string, enum: [active, revoked]}
+        last_seen_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+    DeviceList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Device'}}
+        next_offset: {type: [integer, 'null']}
+    DeviceRegisterRequest:
+      type: object
+      required: [platform, name]
+      properties:
+        platform: {type: string, enum: [desktop, mobile, web]}
+        name: {type: string, minLength: 1, maxLength: 120}
+    DeviceRegistration:
+      type: object
+      required: [device, pairing_code, pairing_code_expires_at]
+      properties:
+        device: {$ref: '#/components/schemas/Device'}
+        pairing_code: {type: string}
+        pairing_code_expires_at: {type: string, format: date-time}
+    DeviceRevocation:
+      type: object
+      required: [device, sessions_revoked]
+      properties:
+        device: {$ref: '#/components/schemas/Device'}
+        sessions_revoked: {type: integer}
+    Notification:
+      type: object
+      required: [id, kind, title, body, ref, read_at, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        kind: {type: string, enum: [approval, task, system]}
+        title: {type: string}
+        body: {type: string}
+        ref: {type: object, additionalProperties: true}
+        read_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+    NotificationList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Notification'}}
+        next_offset: {type: [integer, 'null']}
+    ApprovalItem:
+      type: object
+      required: [id, source, title, status, requested_by, resource, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        source: {type: string, enum: [app_entitlement, mcp_tool]}
+        title: {type: string}
+        status: {type: string, enum: [pending]}
+        requested_by: {type: string, format: uuid}
+        team_id: {type: [string, 'null'], format: uuid}
+        resource:
+          type: object
+          required: [type, id]
+          properties:
+            type: {type: string}
+            id: {type: string}
+            name: {type: [string, 'null']}
+        action_endpoint: {type: [string, 'null']}
+        metadata: {type: object, additionalProperties: true}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: [string, 'null'], format: date-time}
+    ApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ApprovalItem'}}
+        next_offset: {type: [integer, 'null']}

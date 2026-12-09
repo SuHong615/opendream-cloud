@@ -78,6 +78,9 @@ describe.skipIf(!url)("Postgres schema migration", () => {
         "task_runs",
         "task_artifacts",
         "task_events",
+        "devices",
+        "device_sessions",
+        "notifications",
       ];
       expect(expectedTables.length).toBeGreaterThanOrEqual(30);
       for (const table of expectedTables) expect(schemaTableNames).toContain(table);

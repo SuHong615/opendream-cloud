@@ -117,6 +117,8 @@ const envSchema = z.object({
   SEED_LEGACY_LITELLM: booleanish.default(true),
   /** M4b2a execution boundary. Mock is accepted only in test/development. */
   DEPLOYMENT_RUNNER: z.enum(["mock", "k8s"]).optional(),
+  /** P0-M6: log the one-time device pairing code. Always on outside production; opt-in in prod. */
+  DEVICE_PAIRING_CODE_DEBUG: booleanish.default(false),
 });
 
 export type Env = z.infer<typeof envSchema>;
