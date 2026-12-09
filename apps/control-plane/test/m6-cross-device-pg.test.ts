@@ -58,6 +58,21 @@ async function expectPgError(query: Promise<unknown>, code: string): Promise<voi
   }
 }
 
+async function withTenantTx(
+  client: Client,
+  orgId: string,
+  userId: string,
+  fn: () => Promise<void>,
+): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true)", [orgId, userId]);
+    await fn();
+  } finally {
+    await client.query("ROLLBACK");
+  }
+}
+
 async function seed(): Promise<void> {
   await withClient(async (client) => {
     const now = Date.now();
@@ -144,9 +159,7 @@ describe.skipIf(!url)("P0-M6 PostgreSQL RLS dual-tenant", () => {
 
   test("RLS WITH CHECK rejects cross-tenant device writes and the composite FK rejects cross-tenant session binding", async () => {
     await withAppRole(async (client) => {
-      await client.query("BEGIN");
-      try {
-        await client.query("SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true)", [orgA, userA]);
+      await withTenantTx(client, orgA, userA, async () => {
         await expectPgError(
           client.query(
             `INSERT INTO devices (id, org_id, user_id, platform, name, state, created_at)
@@ -155,6 +168,8 @@ describe.skipIf(!url)("P0-M6 PostgreSQL RLS dual-tenant", () => {
           ),
           "42501",
         );
+      });
+      await withTenantTx(client, orgA, userA, async () => {
         await expectPgError(
           client.query(
             `INSERT INTO device_sessions (id, org_id, device_id, session_id, created_at)
@@ -163,6 +178,8 @@ describe.skipIf(!url)("P0-M6 PostgreSQL RLS dual-tenant", () => {
           ),
           "23503",
         );
+      });
+      await withTenantTx(client, orgA, userA, async () => {
         await expectPgError(
           client.query(
             `INSERT INTO notifications (id, org_id, user_id, kind, title, created_at)
@@ -171,9 +188,7 @@ describe.skipIf(!url)("P0-M6 PostgreSQL RLS dual-tenant", () => {
           ),
           "42501",
         );
-      } finally {
-        await client.query("ROLLBACK");
-      }
+      });
     });
   });
 
