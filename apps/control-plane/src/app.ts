@@ -34,6 +34,9 @@ import { registerTaskRoutes } from "./routes/tasks";
 import { registerWorkflowDigitalHumanRoutes } from "./routes/workflow-dh";
 import { registerM5Routes } from "./routes/m5";
 import { registerAgentWorkforceRoutes } from "./routes/workforce";
+import { registerDeviceRoutes } from "./routes/devices";
+import { registerNotificationRoutes } from "./routes/notifications";
+import { registerApprovalRoutes } from "./routes/approvals";
 import { registerExperimentRoutes } from "./routes/experiments";
 import { registerSkillRoutes } from "./routes/skills";
 import { registerPromptRoutes } from "./routes/prompts";
@@ -266,6 +269,14 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/workspace-entitlements/:id/revoke" },
   { method: "DELETE", path: "/api/v1/workspace-entitlements/:id" },
   { method: "PATCH", path: "/api/v1/workspace-entitlements/:id" },
+  // P0-M6 cross-device minimal loop (device registry, notification feed, read-only approvals)
+  { method: "POST", path: "/api/v1/devices" },
+  { method: "GET", path: "/api/v1/devices" },
+  { method: "POST", path: "/api/v1/devices/:id/revoke" },
+  { method: "GET", path: "/api/v1/notifications" },
+  { method: "POST", path: "/api/v1/notifications/:id/read" },
+  { method: "POST", path: "/api/v1/notifications/read-all" },
+  { method: "GET", path: "/api/v1/approvals" },
   { method: "GET", path: "/api/v1/workspaces/me" },
   { method: "POST", path: "/api/v1/workspaces/me/ensure" },
   { method: "GET", path: "/api/v1/workspaces/:workspaceId" },
@@ -471,6 +482,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerWorkflowDigitalHumanRoutes(app, ctx);
   registerM5Routes(app, ctx);
   registerAgentWorkforceRoutes(app, ctx);
+  registerDeviceRoutes(app, ctx);
+  registerNotificationRoutes(app, ctx);
+  registerApprovalRoutes(app, ctx);
   registerExperimentRoutes(app, ctx);
   registerSkillRoutes(app, ctx);
   registerPromptRoutes(app, ctx);

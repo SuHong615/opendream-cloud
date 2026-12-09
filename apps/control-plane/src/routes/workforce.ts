@@ -95,6 +95,10 @@ export function registerAgentWorkforceRoutes(app: FastifyInstance, ctx: AppConte
   for (const prefix of ["/api/v1/agent-employees", "/api/v1/agent-templates", "/api/v1/agent-squads", "/api/v1/agent-runs", "/api/v1/agent-schedules", "/api/v1/executors", "/api/v1/roles", "/api/v1/legions", "/api/v1/legion-runs", "/api/v1/requirements", "/api/v1/approvals", "/api/v1/orchestration"]) {
     const handler = async (request: FastifyRequest, reply: ProxyReply) => proxyWorkforce(ctx, request, reply);
     for (const method of ["GET", "POST", "PATCH", "PUT", "DELETE"] as const) {
+      // P0-M6 owns the control-plane GET /api/v1/approvals read model (aggregated app + MCP
+      // pending items). The legacy workforce alias keeps serving writes and its own
+      // /api/v1/orchestration/approvals namespace; only the bare GET is taken over here.
+      if (prefix === "/api/v1/approvals" && method === "GET") continue;
       app.route({ method, url: prefix, handler });
       app.route({ method, url: `${prefix}/*`, handler });
     }
