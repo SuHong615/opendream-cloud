@@ -19,6 +19,7 @@
     "appId": "cloud.opendream.code",
     "productName": "OpenDream Code",
     "asar": true,
+    "beforeBuild": "./scripts/before-build.cjs",
     "directories": {
       "output": "dist"
     },

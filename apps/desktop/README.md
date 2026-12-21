@@ -42,6 +42,8 @@ npm run dist:win
 npm run dist:mac
 ```
 
+桌面端当前没有运行时 npm 生产依赖，`build.beforeBuild` 指向 `scripts/before-build.cjs` 并返回 `false`，避免 electron-builder 误把 monorepo 根依赖打进安装包；以后新增运行时依赖时需同步调整此打包边界。
+
 产物在 `apps/desktop/dist/`，文件名统一带 `unsigned` 后缀：
 
 | 平台 | 产物 |

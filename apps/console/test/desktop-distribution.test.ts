@@ -44,9 +44,11 @@ interface DesktopPackage {
   name: string;
   version: string;
   scripts: Record<string, string>;
+  dependencies?: Record<string, string>;
   build: {
     productName: string;
     asar?: boolean;
+    beforeBuild?: string;
     directories?: { output?: string };
     files?: string[];
     win?: {
@@ -119,6 +121,14 @@ describe("desktop distribution packaging", () => {
     expect(pkg.build.dmg?.sign).toBe(false);
     expect(pkg.build.dmg?.writeUpdateInfo).toBe(false);
     expect(pkg.build.dmg?.title).toContain("Unsigned");
+  });
+
+  test("desktop package has no runtime npm dependencies and does not collect monorepo root modules", () => {
+    expect(pkg.dependencies ?? {}).toEqual({});
+    expect(pkg.build.beforeBuild).toBe("./scripts/before-build.cjs");
+    const hook = readRepoFile("apps/desktop/scripts/before-build.cjs");
+    expect(hook).toContain("module.exports = async function beforeBuild()");
+    expect(hook).toContain("return false;");
   });
 
   test("icon assets for Windows and macOS are source-controlled and valid containers", () => {
