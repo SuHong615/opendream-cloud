@@ -58,8 +58,10 @@ deploy/ack/*-src-configmap.yaml
 *.lost-*
 
 
-# desktop installer is built locally / distributed via release CDN
-apps/console/public/downloads/*.exe
+# desktop installers are never committed: CI builds unsigned-dev artifacts (see .github/workflows/desktop-build.yml)
+apps/desktop/release-artifacts/
+apps/console/public/downloads/*
+!apps/console/public/downloads/README.md
 
 
 # desktop build assets (icon) are source-controlled

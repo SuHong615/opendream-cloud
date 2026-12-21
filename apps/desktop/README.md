@@ -28,18 +28,42 @@ OPENCODE_BIN=C:\path\to\opencode.exe
 3. 「同步模型与 MCP」→ 写入本地 opencode 配置
 4. 「启动本地引擎」→ 打开本地工作台
 
-## 打包
+## 打包（unsigned dev）
+
+P1 只通过对应平台的 CI runner 产出真实安装包：Windows 用 `windows-latest`，macOS 用 `macos-latest`；不要在 Windows 上交叉构建 macOS 并把它当作通过证据。
 
 ```bash
+cd apps/desktop
+npm ci
+
+# Windows x64（NSIS，windows-latest）
 npm run dist:win
+# macOS x64 + arm64（DMG + ZIP，macos-latest）
+npm run dist:mac
 ```
 
-产物在 `apps/desktop/dist/`。
+产物在 `apps/desktop/dist/`，文件名统一带 `unsigned` 后缀：
 
-## 安装包分发
+| 平台 | 产物 |
+| --- | --- |
+| Windows x64 | `OpenDreamCode-Setup-0.1.0-x64-unsigned.exe` |
+| macOS x64 | `OpenDreamCode-0.1.0-x64-unsigned.dmg`、`OpenDreamCode-0.1.0-x64-unsigned.zip` |
+| macOS arm64 | `OpenDreamCode-0.1.0-arm64-unsigned.dmg`、`OpenDreamCode-0.1.0-arm64-unsigned.zip` |
 
-`npm run dist:win` 生成 `dist/OpenDreamCode-Setup-0.1.0.exe`，复制到
-`apps/console/public/downloads/OpenDreamCode-Setup.exe`；生产建议上传制品库/CDN，由 IT 统一分发。
+构建完成后用脚本校验并暂存（产物不小于 10 MiB 才会通过）：
+
+```bash
+node scripts/collect-artifacts.mjs windows-x64   # 或 macos
+```
+
+脚本会复制到 `apps/desktop/release-artifacts/<platform>/`，并生成 `SHA256SUMS-<platform>.txt` 与 `build-manifest.json`。
+
+## 安装包分发与签名状态
+
+- 当前产物全部是 **unsigned-dev**：未做 Windows Authenticode 签名，未使用 Apple Developer ID 签名或公证，也未接入自动更新。
+- 仓库不提交安装包，`apps/console/public/downloads/` 只有说明文件，门户不再提供会 404 的静态下载直链；请通过 GitHub Actions 工作流 [`desktop-build.yml`](../../.github/workflows/desktop-build.yml) 在对应平台 runner 上构建，并下载该次 run 上传的 artifact（GitHub 登录可见，保留 14 天）。
+- GitHub Release、公开静态托管/CDN、正式签名与公证、自动更新均未完成，详见 [桌面端发行说明](../../docs/05-delivery/DESKTOP-DISTRIBUTION.md)。
+- P1 桌面端边界：查看、审批、通知、轻应用；完整离线写入在 P2，Cloud 始终是唯一权威状态源。
 
 ## 安全
 

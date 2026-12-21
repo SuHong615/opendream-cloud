@@ -270,6 +270,8 @@ shared/dedicated 不维护两份代码或两份领域模型。双模部署是交
 
 这些决定不改变对象契约，但必须进入 M4b/M4c/M4d 的实现与验收；v3 UI 仍需在相关契约冻结后启动。
 
+桌面端 P1 交付口径：只做查看、审批、通知、轻应用，完整离线写入在 P2。Windows x64（NSIS）与 macOS x64/arm64（DMG/ZIP）当前仅通过 GitHub Actions 产出 `unsigned-dev` 构建，未做签名/公证、无自动更新、无 GitHub Release 或公开静态下载，详见[桌面端发行说明](05-delivery/DESKTOP-DISTRIBUTION.md)。
+
 ## 12. 快速开始与文档
 
 本机与部署步骤见根 [README](../README.md) 和 [本地部署](05-delivery/LOCAL-DEPLOYMENT.md)。产品文档先读：

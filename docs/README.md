@@ -52,6 +52,7 @@
 ## 4. 交付、测试与运维
 
 - [本地部署](05-delivery/LOCAL-DEPLOYMENT.md)
+- [桌面端发行说明（Windows / macOS，unsigned-dev）](05-delivery/DESKTOP-DISTRIBUTION.md)
 - [测试方案](05-delivery/TEST-PLAN.md)
 - [验收清单](05-delivery/ACCEPTANCE.md)
 - [运行手册](05-delivery/RUNBOOK.md)

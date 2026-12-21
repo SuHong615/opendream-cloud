@@ -2,6 +2,16 @@
 // Copyright 2026 suhong
 // Author: suhong
 import type { Metadata } from "next";
+import {
+  DESKTOP_ARTIFACT_RETENTION_DAYS,
+  DESKTOP_BUILD_TARGETS,
+  DESKTOP_BUILD_WORKFLOW_FILE,
+  DESKTOP_BUILD_WORKFLOW_URL,
+  DESKTOP_P1_SCOPE,
+  DESKTOP_PUBLIC_STATIC_DOWNLOAD_AVAILABLE,
+  DESKTOP_RELEASE_VERSION,
+  DESKTOP_SIGNING_STATUS,
+} from "@/lib/desktop-distribution";
 
 export const metadata: Metadata = {
   title: "OpenDream Cloud · 企业 AI 工程平台",
@@ -49,7 +59,7 @@ export default function PublicPortalPage() {
             <a href="#security" className="hover:text-[var(--oc-primary)]">安全治理</a>
           </nav>
           <div className="flex items-center gap-2">
-            <a href="#download" className="oc-btn oc-btn-sm hidden sm:inline-flex">下载桌面端</a>
+            <a href="#download" className="oc-btn oc-btn-sm hidden sm:inline-flex">桌面端构建</a>
             <a href="/workspaces" data-testid="portal-console" className="oc-btn oc-btn-primary">控制台</a>
           </div>
         </div>
@@ -69,7 +79,7 @@ export default function PublicPortalPage() {
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <a href="/workspaces" className="oc-btn oc-btn-primary">进入控制台</a>
-                <a href="#download" className="oc-btn">下载 Windows 桌面端</a>
+                <a href="#download" className="oc-btn">获取 Windows / macOS 构建</a>
               </div>
               <div className="mt-10 grid max-w-xl grid-cols-3 gap-4 border-t border-[var(--oc-border)] pt-6">
                 <div><div className="text-2xl font-semibold">13</div><div className="mt-1 text-xs text-[var(--oc-text-tertiary)]">本地服务</div></div>
@@ -126,7 +136,7 @@ export default function PublicPortalPage() {
               <ul className="mt-5 space-y-2 text-sm text-[var(--oc-text-secondary)]">
                 <li>✓ 模型中心配置自动下发</li><li>✓ MCP 自动安装与同步</li><li>✓ 设备 token 独立、可随时吊销</li>
               </ul>
-              <a href="#download" className="oc-btn mt-6">下载桌面端</a>
+              <a href="#download" className="oc-btn mt-6">查看桌面端构建</a>
             </div>
           </div>
         </section>
@@ -205,14 +215,74 @@ export default function PublicPortalPage() {
         </section>
 
         <section id="download" className="border-t border-[var(--oc-border)] bg-[var(--oc-primary-subtle)]">
-          <div className="mx-auto max-w-5xl px-5 py-20 text-center lg:px-8">
-            <h2 className="oc-title">开始使用 OpenDream</h2>
-            <p className="oc-subtitle mt-3">云端控制台免安装；桌面端下载后安装，首次启动输入配对码即可同步模型与 MCP。</p>
+          <div className="mx-auto max-w-6xl px-5 py-20 lg:px-8">
+            <div className="text-center">
+              <div className="oc-eyebrow">桌面端构建</div>
+              <h2 className="oc-title mt-2">开始使用 OpenDream</h2>
+              <p className="oc-subtitle mt-3">云端控制台免安装；OpenDream Code 桌面端由 GitHub Actions 跨平台矩阵构建，首次启动输入配对码即可同步模型与 MCP。</p>
+              <div className="mt-6 inline-flex flex-wrap items-center justify-center gap-2">
+                <span className="oc-badge" data-testid="portal-desktop-status">构建状态：{DESKTOP_SIGNING_STATUS}</span>
+                <span className="oc-badge">版本 {DESKTOP_RELEASE_VERSION}</span>
+              </div>
+            </div>
+
+            <div className="mt-10 grid gap-5 lg:grid-cols-2" data-testid="portal-desktop-targets">
+              {DESKTOP_BUILD_TARGETS.map((target) => (
+                <div key={target.id} className="oc-card p-6 text-left" data-testid={`portal-desktop-target-${target.id}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-lg font-semibold">{target.label}</h3>
+                    <span className="oc-badge">{target.format}</span>
+                  </div>
+                  <dl className="mt-4 space-y-2 text-xs text-[var(--oc-text-secondary)]">
+                    <div>
+                      <dt className="inline text-[var(--oc-text-tertiary)]">CI runner：</dt>
+                      <dd className="inline font-mono">{target.runner}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline text-[var(--oc-text-tertiary)]">获取方式：</dt>
+                      <dd className="inline">GitHub Actions artifact <code className="font-mono">{target.artifactName}</code></dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--oc-text-tertiary)]">期望产物：</dt>
+                      <dd>
+                        <ul className="mt-1 space-y-1 font-mono">
+                          {target.files.map((file) => <li key={file}>{file}</li>)}
+                        </ul>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline text-[var(--oc-text-tertiary)]">校验文件：</dt>
+                      <dd className="inline font-mono">{target.checksumFile}</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-4 rounded-lg border border-[var(--oc-border)] p-3 text-xs leading-5 text-[var(--oc-text-secondary)]">{target.warning}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-8 rounded-xl border border-[var(--oc-border)] bg-[var(--oc-surface)] p-5 text-left text-xs leading-6 text-[var(--oc-text-secondary)]">
+              <p className="font-semibold text-[var(--oc-text)]">如何获取当前构建</p>
+              <p className="mt-2">
+                登录 GitHub 后打开 <a href={DESKTOP_BUILD_WORKFLOW_URL} target="_blank" rel="noreferrer" className="underline">{DESKTOP_BUILD_WORKFLOW_FILE}</a>，选择对应平台的构建记录并下载 artifact（保留 {DESKTOP_ARTIFACT_RETENTION_DAYS} 天），再用 SHA256SUMS-*.txt 核对 SHA-256。
+              </p>
+              <p className="mt-2">
+                {DESKTOP_PUBLIC_STATIC_DOWNLOAD_AVAILABLE
+                  ? "门户已托管公开静态安装包，可直接从当前页面下载。"
+                  : "门户与 apps/console/public/downloads 目前不托管安装包，也不提供可能 404 的公开静态直链；请以上述 GitHub Actions artifact 为准。"}
+              </p>
+              <p className="mt-2">
+                当前产物统一标记为 <strong>{DESKTOP_SIGNING_STATUS}</strong>：未做 Windows Authenticode 签名、未使用 Apple Developer ID 签名与公证，也没有自动更新或 GitHub Release；仅用于内部开发验证。
+              </p>
+              <p className="mt-2">
+                P1 桌面端边界：{DESKTOP_P1_SCOPE}。
+              </p>
+            </div>
+
             <div className="mt-8 flex flex-wrap justify-center gap-3">
               <a href="/workspaces" className="oc-btn oc-btn-primary">进入控制台</a>
-              <a href="/downloads/OpenDreamCode-Setup.exe" data-testid="portal-download" className="oc-btn">下载 Windows 桌面端</a>
+              <a href={DESKTOP_BUILD_WORKFLOW_URL} target="_blank" rel="noreferrer" data-testid="portal-download" className="oc-btn">在 GitHub Actions 查看构建</a>
             </div>
-            <p className="mt-5 text-xs text-[var(--oc-text-tertiary)]">仅限企业内部员工使用 · 安装包由 IT 统一分发</p>
+            <p className="mt-5 text-center text-xs text-[var(--oc-text-tertiary)]">仅限企业内部员工使用 · 产物为 unsigned-dev 开发构建，非正式签名发行版</p>
           </div>
         </section>
       </main>
