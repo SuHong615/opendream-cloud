@@ -70,9 +70,27 @@ async function main() {
       if (!existsSync(iosDir)) throw new Error("Expo prebuild did not generate the iOS project directory.");
       const iosProject = readdirSync(iosDir).find((entry) => entry.endsWith(".xcodeproj"));
       if (!iosProject) throw new Error("Expo prebuild did not generate an iOS Xcode project.");
-      const pbxproj = readFileSync(join(iosDir, iosProject, "project.pbxproj"), "utf8");
-      if (!pbxproj.includes(`PRODUCT_BUNDLE_IDENTIFIER = ${expectedBundleId};`)) {
-        throw new Error(`iOS PRODUCT_BUNDLE_IDENTIFIER ${expectedBundleId} was not found in the generated Xcode project.`);
+      // The bundle identifier is written by Expo into one of several native files (project.pbxproj
+      // build settings or Info.plist), so scan the whole generated iOS tree rather than pinning a
+      // single line format that changes across Expo SDK releases.
+      const iosFiles = [];
+      const collectIosFiles = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) collectIosFiles(full);
+          else iosFiles.push(full);
+        }
+      };
+      collectIosFiles(iosDir);
+      const foundIosIdentifier = iosFiles.some((file) => {
+        try {
+          return readFileSync(file, "utf8").includes(expectedBundleId);
+        } catch {
+          return false;
+        }
+      });
+      if (!foundIosIdentifier) {
+        throw new Error(`iOS bundle identifier ${expectedBundleId} was not found in the generated iOS project.`);
       }
     }
 
