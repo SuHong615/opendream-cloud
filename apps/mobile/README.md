@@ -79,6 +79,7 @@ bun run prebuild:check   # expo prebuild 生成原生工程并校验 bundle id /
 未覆盖 / 如实标注：
 
 - 未在 iOS/Android 真机或模拟器上验证过 UI 运行（本机为 Windows，仅做静态检查、单元/组件测试与 Android prebuild 检查）；需要 E 盘或 macOS 运行时/模拟器才能补齐真机视觉与手势验证。
+- 正式商店签名包 / EAS 构建未完成：仓库没有 `apps/mobile/eas.json`，未配置 EAS 云端构建或商店签名凭据；当前仅有本地 Expo 运行与 CI prebuild 检查，无签名产物。
 - OIDC 移动端原生回调未实现（P1 范围外）。
 - 完整离线写入队列为 P2，本客户端不实现。
 - 轻应用“打开入口”依赖服务端返回真实 URL；当前接口不返回 URL 时显示“暂无可用入口”，不伪造链接。

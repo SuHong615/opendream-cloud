@@ -43,6 +43,7 @@ React Native + Expo（SDK 58 / RN 0.88 / React 19.3）。理由：仓库为 bun 
 ## 未覆盖 / 后续
 
 - iOS/Android 真机或模拟器 UI 运行未验证（Windows 本机仅静态检查 + 单元/组件测试 + Android prebuild）。
+- 正式商店签名包 / EAS 构建未完成：仓库没有 `apps/mobile/eas.json`，未配置 EAS 云端构建或商店签名凭据；当前仅有本地 Expo 运行与 CI prebuild 检查，无签名产物。
 - 组件测试等价运行证据：`bun run test`（91 用例，Windows 本机 headless，`react-test-renderer` 挂载真实屏幕与 `MobileApp` 会话流，host 原语 mock、API 端点默认失败逐用例注入、不启动本地服务、不把 fixture 冒充组织真实数据），覆盖五个入口的加载/空态/错误/权限/撤销与审批幂等/409/自批拒绝，以及会话流 smoke；详见 `apps/mobile/README.md` 的“覆盖与未覆盖”表。CSRF 由 `api-client` 单元测试核验（附加/轮换/省略）。
 - 完整离线写入队列为 P2。
 - 轻应用入口依赖服务端返回真实 URL；当前无 URL 时显示“暂无可用入口”。
