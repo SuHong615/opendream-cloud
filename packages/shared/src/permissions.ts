@@ -130,6 +130,11 @@ export const ORG_ADMIN_PERMISSIONS = [
   "device.register",
   "device.manage",
   "notify.read",
+  // P1 FileSpace / CloudFile minimal core: create/list spaces, read/write/delete files.
+  "filespace.read",
+  "filespace.create",
+  "filespace.write",
+  "filespace.delete",
 ] as const;
 
 export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> = {
@@ -193,6 +198,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.artifact.share",
     "device.register",
     "notify.read",
+    "filespace.read",
+    "filespace.create",
+    "filespace.write",
+    "filespace.delete",
   ],
   builder: [
     "org.read",
@@ -233,6 +242,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.artifact.share",
     "device.register",
     "notify.read",
+    "filespace.read",
+    "filespace.create",
+    "filespace.write",
   ],
   operator: [
     "org.read",
@@ -258,6 +270,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "capability.read",
     "capability.publish",
     "capability.use",
+    "filespace.read",
   ],
   viewer: [
     "org.read",
@@ -275,6 +288,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.artifact.read",
     "device.register",
     "notify.read",
+    "filespace.read",
   ],
   auditor: [
     "org.read",
@@ -294,6 +308,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<TenantRole, readonly string[]>> =
     "work.task.read",
     "work.artifact.read",
     "notify.read",
+    "filespace.read",
   ],
 };
 

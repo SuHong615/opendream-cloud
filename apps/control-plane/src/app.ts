@@ -35,6 +35,7 @@ import { registerWorkflowDigitalHumanRoutes } from "./routes/workflow-dh";
 import { registerM5Routes } from "./routes/m5";
 import { registerAgentWorkforceRoutes } from "./routes/workforce";
 import { registerDeviceRoutes } from "./routes/devices";
+import { registerFileSpaceRoutes } from "./routes/filespaces";
 import { registerNotificationRoutes } from "./routes/notifications";
 import { registerApprovalRoutes } from "./routes/approvals";
 import { registerExperimentRoutes } from "./routes/experiments";
@@ -277,6 +278,15 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/notifications/:id/read" },
   { method: "POST", path: "/api/v1/notifications/read-all" },
   { method: "GET", path: "/api/v1/approvals" },
+  // P1 FileSpace / CloudFile minimal core
+  { method: "POST", path: "/api/v1/filespaces" },
+  { method: "GET", path: "/api/v1/filespaces" },
+  { method: "GET", path: "/api/v1/filespaces/:filespaceId" },
+  { method: "DELETE", path: "/api/v1/filespaces/:filespaceId" },
+  { method: "GET", path: "/api/v1/filespaces/:filespaceId/files" },
+  { method: "POST", path: "/api/v1/filespaces/:filespaceId/files" },
+  { method: "GET", path: "/api/v1/filespaces/:filespaceId/files/:fileId" },
+  { method: "DELETE", path: "/api/v1/filespaces/:filespaceId/files/:fileId" },
   { method: "GET", path: "/api/v1/workspaces/me" },
   { method: "POST", path: "/api/v1/workspaces/me/ensure" },
   { method: "GET", path: "/api/v1/workspaces/:workspaceId" },
@@ -483,6 +493,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<{ app: Fasti
   registerM5Routes(app, ctx);
   registerAgentWorkforceRoutes(app, ctx);
   registerDeviceRoutes(app, ctx);
+  registerFileSpaceRoutes(app, ctx);
   registerNotificationRoutes(app, ctx);
   registerApprovalRoutes(app, ctx);
   registerExperimentRoutes(app, ctx);

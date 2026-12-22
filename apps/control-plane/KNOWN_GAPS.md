@@ -120,3 +120,15 @@
 - Workspace creation and start require an active entitlement scoped to the workspace's team. After revocation, an existing workspace remains readable and can be stopped, but it cannot be started and no new personal workspace can be created. Viewer and auditor roles do not bypass this gate.
 - Revoked entitlement rows are retained as approval/revocation history. Because the partial unique index only covers non-revoked rows, a later application creates a new row instead of overwriting history.
 - M4b prerequisites: strict data-plane isolation and runtime enforcement tied to entitlement/team scope, a dedicated always-on quota and price source, and usage/budget reconciliation before billing-critical approval automation.
+
+## 6. P1 FileSpace / CloudFile minimal core (M4d) deviations and follow-ups
+
+- FileSpace/CloudFile 最小真实内核覆盖：FileSpace create/list/get/delete、CloudFile 元数据、真实对象存储上传（S3/MinIO，未配置即拒绝）、目录列表、下载、软删除 + `retention_days` 保留窗口建模。未覆盖项见下。
+- **版本历史**（文件多版本/回滚）未实现：`cloud_files` 单路径单行 upsert，无版本表/历史保留。
+- **病毒扫描**未实现：上传不做恶意内容扫描，仅限制体积与 content-type 白名单。
+- **公开发布/分享**未实现：无外链/公开 URL/跨组织分享端点；文件仅租户内团队范围可见。
+- **Pod 保留**未实现：FileSpace 未关联工作区/容器/Pod 保留策略；`retention_days` 仅建模空间级保留窗口。
+- **后台 purge**未实现：`retention_days` 已落列，但清理过期软删除行的 cron/job 尚未接入；`deleted_at` 标记后元数据长期保留。
+- **目录对象**未实现：`is_dir` 列存在但无显式目录创建端点；目录列表由 path 前缀推导。
+- **字节存储适配器**：生产走 S3/MinIO（`S3_*` 环境变量，复用既有对象存储抽象）；未配置 S3 时上传拒绝（不返回假成功）。测试/本地用 per-AppContext 共享的 `InMemoryFileStorage`。
+- 团队不是安全边界：隔离由 org FORCE RLS + `(team_id, org_id)`/`(filespace_id, org_id)` 复合外键 + 应用层 `isTeamMember`/`isTeamAdmin` ACL 共同保证；同租户跨团队拒绝写 `authz.denied` 审计并返回 403。
