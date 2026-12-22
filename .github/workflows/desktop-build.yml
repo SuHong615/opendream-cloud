@@ -59,9 +59,17 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
 
+      - name: Set up Bun (temporary control-plane for smoke)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: npm ci --no-audit --no-fund
+
+      - name: Install control-plane dependencies (smoke)
+        run: bun install --frozen-lockfile
 
       - name: Build unsigned development packages
         working-directory: apps/desktop
@@ -71,10 +79,17 @@ jobs:
         working-directory: apps/desktop
         run: node scripts/collect-artifacts.mjs ${{ matrix.platform }}
 
+      - name: Launch packaged app and exercise real control-plane
+        working-directory: apps/desktop
+        run: node scripts/smoke-packaged.mjs ${{ matrix.platform }}
+        env:
+          BUILD_SOURCE_SHA: ${{ env.BUILD_SOURCE_SHA }}
+
       - name: Upload unsigned development artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
+          # Includes SHA256SUMS-*.txt, build-manifest.json and smoke-evidence.json from the launch step.
           path: apps/desktop/release-artifacts/${{ matrix.platform }}
           if-no-files-found: error
           retention-days: 14

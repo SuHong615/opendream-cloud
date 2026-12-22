@@ -233,6 +233,10 @@ describe("desktop CI workflow", () => {
     expect(workflow).toContain("npm ci");
     expect(workflow).toContain("npm run ${{ matrix.script }}");
     expect(workflow).toContain("node scripts/collect-artifacts.mjs ${{ matrix.platform }}");
+    expect(workflow).toContain("oven-sh/setup-bun@v2");
+    expect(workflow).toContain("bun install --frozen-lockfile");
+    expect(workflow).toContain("node scripts/smoke-packaged.mjs ${{ matrix.platform }}");
+    expect(workflow).toContain("smoke-evidence.json");
   });
 
   test("uploads unsigned artifacts with checksums and never signs or publishes a release", () => {

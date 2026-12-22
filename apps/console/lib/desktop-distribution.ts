@@ -9,12 +9,13 @@ export const DESKTOP_RELEASE_VERSION = "0.1.0";
 export const DESKTOP_PUBLIC_STATIC_DOWNLOAD_AVAILABLE = false;
 export const DESKTOP_SIGNING_STATUS = "unsigned-dev";
 export const DESKTOP_ARTIFACT_RETENTION_DAYS = 14;
-export const DESKTOP_P1_SCOPE = "查看、审批、通知、轻应用（完整离线写入在 P2）";
+export const DESKTOP_P1_SCOPE = "只读工作台：任务/审批/通知查看、轻应用（完整离线写入在 P2）";
 export const DESKTOP_UNCOVERED_ITEMS = [
   "Windows Authenticode 代码签名",
   "Apple Developer ID 签名与公证",
   "桌面端自动更新",
   "GitHub Release 与公开静态安装包托管",
+  "审批/通知写操作与决定 API（依赖移动端决策接口，桌面端只读，不另立状态源）",
 ] as const;
 
 export const DESKTOP_BUILD_TARGETS = [
