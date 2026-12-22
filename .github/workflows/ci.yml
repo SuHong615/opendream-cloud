@@ -60,6 +60,20 @@ jobs:
             fi
           done
 
+      - name: Mobile typecheck and lint
+        working-directory: apps/mobile
+        run: |
+          bun run typecheck
+          bun run lint
+
+      - name: Mobile unit / component tests
+        working-directory: apps/mobile
+        run: bun run test
+
+      - name: Mobile prebuild check (Android + iOS)
+        working-directory: apps/mobile
+        run: bun run prebuild:check
+
       - name: License / author check
         run: bun run check:license
 
