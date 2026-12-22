@@ -45,7 +45,7 @@ bun run ios              # 需要 macOS + Xcode + iOS 模拟器
 ```bash
 bun run typecheck        # tsc --noEmit
 bun run lint             # eslint --max-warnings=0
-bun run test             # bun test test（64 用例：api client / endpoints / 会话存储 / 通知与审批屏幕）
+bun run test             # bun test test（91 用例：api client / endpoints / 会话存储 / 五个屏幕 + 会话流 smoke）
 bun run prebuild:check   # expo prebuild 生成原生工程并校验 bundle id / applicationId，随后清理
 ```
 
@@ -63,9 +63,22 @@ bun run prebuild:check   # expo prebuild 生成原生工程并校验 bundle id /
 | 轻应用 | `GET /api/v1/apps?scope=work`、`GET /api/v1/deployments?status=running` | 只读已发布应用；入口地址只采用接口返回的真实 URL |
 | 我的设备 | `GET /api/v1/devices`、`POST /api/v1/devices`、`POST /api/v1/devices/:id/revoke` | 注册/撤销；撤销本机设备触发会话失效 |
 
+组件测试等价运行证据（`bun run test`，Windows 本机 headless，`react-test-renderer` 挂载真实屏幕组件，host 原语 mock，API 端点一律默认失败、逐个按用例注入；不启动任何本地服务、不把 fixture 冒充组织真实数据）：
+
+| 被测单元 | 状态覆盖 |
+| --- | --- |
+| `NotificationsScreen` | 权限拒绝（不调接口）、加载→真实行、本人标已读/他人只读、全部已读、未读过滤+空态、服务端错误+request_id+重试、403→权限态 |
+| `TasksScreen` | 权限拒绝、加载→真实行、详情导航与 run/artifact/event 渲染、详情缺 `work.artifact.read` 不发请求、空态、列表错误+重试、403→权限态 |
+| `ApprovalsScreen` | 权限拒绝、加载→行、自批拒绝、来源权限拒绝、批准需服务端确认后才刷新、拒绝+幂等重复（`changed=false`）、409 冲突刷新、403 决策→权限态、空态+错误+重试 |
+| `AppsScreen` | 权限拒绝、加载→行+真实部署 URL 打开、无真实 URL 显示“暂无可用入口”、openUrl 失败、部署查询失败告警仍显示应用、无 `app.deployment.read` 跳过部署查询、空态+错误+重试 |
+| `DevicesScreen` | 缺 `device.register` 阻止注册、加载→行+按角色裁剪撤销按钮、注册成功显示一次性配对码并刷新、注册 403→权限态、撤销本机设备触发会话失效回调、空态+错误+重试 |
+| `MobileApp` 会话流 smoke | 无效 API base、运行时未初始化、OIDC 未接入、开发登录→登录成功渲染五个入口、登出、撤销标记恢复、启动探针非 401 错误、运行中 401 信号→会话失效 |
+
+`api-client` 单测覆盖 CSRF 附加/轮换/省略、错误信封映射、超时/中止/网络错误、无 mock 回退、401 全局回调仅触发一次；`endpoints` 单测核对每个真实路径/方法/载荷；`session-storage` 单测覆盖非凭据本地状态与严格反序列化。这些是单元级，不等同于屏幕渲染，与上表组件测试共同构成可复验的等价运行证据。
+
 未覆盖 / 如实标注：
 
-- 未在 iOS/Android 真机或模拟器上验证过 UI 运行（本机为 Windows，仅做静态检查、单元/组件测试与 Android prebuild 检查）。
+- 未在 iOS/Android 真机或模拟器上验证过 UI 运行（本机为 Windows，仅做静态检查、单元/组件测试与 Android prebuild 检查）；需要 E 盘或 macOS 运行时/模拟器才能补齐真机视觉与手势验证。
 - OIDC 移动端原生回调未实现（P1 范围外）。
 - 完整离线写入队列为 P2，本客户端不实现。
 - 轻应用“打开入口”依赖服务端返回真实 URL；当前接口不返回 URL 时显示“暂无可用入口”，不伪造链接。
