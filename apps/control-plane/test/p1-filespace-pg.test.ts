@@ -192,13 +192,13 @@ describe.skipIf(!url)("P1 FileSpace/CloudFile PostgreSQL RLS and composite FKs",
   test("partial unique index allows soft-delete name reuse but blocks live duplicates", async () => {
     await withClient(async (client) => {
       const now = Date.now();
-      const soft = crypto.randomUUID();
+      const live = crypto.randomUUID();
       await client.query(
-        `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, deleted_at, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'reusable', 30, $5, $6, $6)`,
-        [soft, tenantA, teamA, userA, now, now],
+        `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'reusable', 30, $5, $5)`,
+        [live, tenantA, teamA, userA, now],
       );
-      // Reusing the same name with a live row must hit the partial unique index (23505).
+      // A second live row with the same name in the same org hits the partial unique index (23505).
       await expectPgError(
         client.query(
           `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at)
@@ -207,8 +207,8 @@ describe.skipIf(!url)("P1 FileSpace/CloudFile PostgreSQL RLS and composite FKs",
         ),
         "23505",
       );
-      // Soft-deleting the original row frees the name for an active re-create.
-      await client.query("DELETE FROM filespaces WHERE id = $1", [soft]);
+      // Soft-deleting the live row frees the name (it leaves the partial index) for an active re-create.
+      await client.query("UPDATE filespaces SET deleted_at = $1 WHERE id = $2", [now, live]);
       const recreated = crypto.randomUUID();
       await client.query(
         `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at)
@@ -218,6 +218,7 @@ describe.skipIf(!url)("P1 FileSpace/CloudFile PostgreSQL RLS and composite FKs",
       const found = await client.query<{ id: string }>("SELECT id FROM filespaces WHERE id = $1", [recreated]);
       expect(found.rows).toEqual([{ id: recreated }]);
       await client.query("DELETE FROM filespaces WHERE id = $1", [recreated]);
+      await client.query("DELETE FROM filespaces WHERE id = $1", [live]);
     });
   });
 });
