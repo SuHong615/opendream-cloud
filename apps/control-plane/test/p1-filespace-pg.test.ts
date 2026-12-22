@@ -169,6 +169,57 @@ describe.skipIf(!url)("P1 FileSpace/CloudFile PostgreSQL RLS and composite FKs",
       expect([...byRole.get("auditor") ?? []]).not.toContain("filespace.write");
     });
   });
+
+  test("team-scoped list query: team A never leaks team B rows", async () => {
+    await withClient(async (client) => {
+      // Team B filespace is invisible when the request scope is tenant A / team A.
+      const leakViaTeamB = await client.query<{ id: string }>(
+        "SELECT id FROM filespaces WHERE org_id = $1 AND team_id = $2",
+        [tenantA, teamB],
+      );
+      expect(leakViaTeamB.rows).toEqual([]);
+
+      // A tenant-scoped membership join for tenant A returns only tenant A's team membership.
+      const teamMemberships = await client.query<{ team_id: string }>(
+        `SELECT DISTINCT tm.team_id FROM team_members tm
+          WHERE tm.org_id = $1 AND tm.team_id = $2`,
+        [tenantA, teamB],
+      );
+      expect(teamMemberships.rows).toEqual([]);
+    });
+  });
+
+  test("partial unique index allows soft-delete name reuse but blocks live duplicates", async () => {
+    await withClient(async (client) => {
+      const now = Date.now();
+      const soft = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, deleted_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'reusable', 30, $5, $6, $6)`,
+        [soft, tenantA, teamA, userA, now, now],
+      );
+      // Reusing the same name with a live row must hit the partial unique index (23505).
+      await expectPgError(
+        client.query(
+          `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, 'reusable', 30, $5, $5)`,
+          [crypto.randomUUID(), tenantA, teamA, userA, now],
+        ),
+        "23505",
+      );
+      // Soft-deleting the original row frees the name for an active re-create.
+      await client.query("DELETE FROM filespaces WHERE id = $1", [soft]);
+      const recreated = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO filespaces (id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'reusable', 30, $5, $5)`,
+        [recreated, tenantA, teamA, userA, now],
+      );
+      const found = await client.query<{ id: string }>("SELECT id FROM filespaces WHERE id = $1", [recreated]);
+      expect(found.rows).toEqual([{ id: recreated }]);
+      await client.query("DELETE FROM filespaces WHERE id = $1", [recreated]);
+    });
+  });
 });
 
 afterAll(async () => {

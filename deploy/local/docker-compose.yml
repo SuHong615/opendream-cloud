@@ -41,6 +41,15 @@ services:
       # Task/Run/Artifact callbacks are treated as non-existent (404) and the work chain stops.
       INTERNAL_SERVICE_TOKEN: local-internal-service-token-change-me
       OPENCODE_CONFIG_OUT: /shared/opencode.json
+      # P1 FileSpace object storage: matches the `minio` service (onprem profile). Without these
+      # the control-plane fails file uploads/downloads closed with 503 storage_unavailable.
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: opendream-files
+      S3_ACCESS_KEY: opendream
+      S3_SECRET_KEY: opendream-minio-change-me
+      S3_REGION: us-east-1
+      S3_FORCE_PATH_STYLE: "true"
+      S3_PREFIX: opendream/files
       MODEL_PROVIDER_TEST_TIMEOUT_MS: "10000"
       MODEL_SECRET_KEY: local-model-secret-change-me-32chars
       MCP_HUB_URL: http://mcp-hub:4104

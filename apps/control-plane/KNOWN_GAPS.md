@@ -130,5 +130,8 @@
 - **Pod 保留**未实现：FileSpace 未关联工作区/容器/Pod 保留策略；`retention_days` 仅建模空间级保留窗口。
 - **后台 purge**未实现：`retention_days` 已落列，但清理过期软删除行的 cron/job 尚未接入；`deleted_at` 标记后元数据长期保留。
 - **目录对象**未实现：`is_dir` 列存在但无显式目录创建端点；目录列表由 path 前缀推导。
-- **字节存储适配器**：生产走 S3/MinIO（`S3_*` 环境变量，复用既有对象存储抽象）；未配置 S3 时上传拒绝（不返回假成功）。测试/本地用 per-AppContext 共享的 `InMemoryFileStorage`。
+- **字节存储适配器**：生产走 S3/MinIO（`S3_*` 环境变量，复用既有对象存储抽象）；未配置 S3 时上传/下载都稳定返回 `503 storage_unavailable` 且不写元数据（不返回假成功）。测试模式（`NODE_ENV=test`）才使用 per-AppContext 共享的 `InMemoryFileStorage`。
+- **短期预签名上传/下载未实现**：P1 上传与下载字节都经 control-plane 代理（JSON `{path, content, encoding}` 上传，`GET .../files/:fileId` 回传字节）；没有 S3/MinIO 预签名 URL（presigned PUT/GET），也没有直传数据面。大文件/分片/断点续传不在本内核范围。
+- **软删除不回收对象字节**：`deleted_at` 只标记元数据；`storage_key` 指向的对象字节在软删除后仍保留在对象存储，`retention_days` 的后台 purge 既未删除元数据行也未删除对象字节，短期不回收存储占用。
 - 团队不是安全边界：隔离由 org FORCE RLS + `(team_id, org_id)`/`(filespace_id, org_id)` 复合外键 + 应用层 `isTeamMember`/`isTeamAdmin` ACL 共同保证；同租户跨团队拒绝写 `authz.denied` 审计并返回 403。
+- **列表团队过滤**：`GET /api/v1/filespaces` 按调用者可访问 team 过滤（`org_admin`/`auditor` 全量、`team_admin` 其管理团队、其余按团队成员），`team_id` 查询参数不会放大成员范围。

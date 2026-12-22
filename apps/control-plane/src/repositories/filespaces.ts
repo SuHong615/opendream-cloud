@@ -95,13 +95,14 @@ export async function findFileSpaceByName(ctx: AppContext, orgId: string, name: 
 
 export async function listFileSpaces(
   ctx: AppContext,
-  input: { orgId: string; teamId?: string; limit: number; offset: number },
+  input: { orgId: string; teamIds?: string[]; limit: number; offset: number },
 ): Promise<{ rows: FileSpaceRow[]; nextOffset: number | null }> {
   const where = ["org_id = ?", "deleted_at IS NULL"];
   const params: unknown[] = [input.orgId];
-  if (input.teamId) {
-    where.push("team_id = ?");
-    params.push(input.teamId);
+  if (input.teamIds !== undefined) {
+    if (input.teamIds.length === 0) return { rows: [], nextOffset: null };
+    where.push(`team_id IN (${input.teamIds.map(() => "?").join(", ")})`);
+    params.push(...input.teamIds);
   }
   params.push(input.limit + 1, input.offset);
   const rows = await ctx.dbPort.all<FileSpaceRow>(

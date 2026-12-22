@@ -103,9 +103,12 @@ export class InMemoryFileStorage implements FileStorage {
   }
 }
 
-export function fileStorageFor(ctx: AppContext): FileStorage {
+export function fileStorageFor(ctx: AppContext): FileStorage | undefined {
   const s3 = S3FileStorage.fromContext(ctx);
   if (s3) return s3;
+  // In-memory bytes are only available in explicit test mode. Production (or any non-test
+  // environment) without S3_* configuration fails closed so uploads/downloads never fake success.
+  if (ctx.env.NODE_ENV !== "test") return undefined;
   // The in-memory adapter must be shared per app instance: upload and download resolve the same
   // byte store, otherwise a per-call instance would make every just-uploaded file read back 404.
   let memory = memoryStores.get(ctx);

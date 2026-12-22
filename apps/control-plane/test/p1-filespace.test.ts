@@ -145,6 +145,8 @@ describe("P1 FileSpace / CloudFile minimal core", () => {
     expect(downloaded.statusCode).toBe(200);
     expect(downloaded.body).toBe("hello world");
     expect(downloaded.headers["content-type"]).toBe("text/markdown");
+    expect(downloaded.headers["content-disposition"]).toBe('attachment; filename="q1.md"');
+    expect(downloaded.headers["x-content-type-options"]).toBe("nosniff");
     expect(downloaded.headers["x-content-sha256"]).toBe(file.sha256);
 
     expect(auditCount("filespace.create", space.id)).toBe(1);
@@ -293,5 +295,100 @@ describe("P1 FileSpace / CloudFile minimal core", () => {
       headers: headers(auditor),
     });
     expect(auditorDelete.statusCode).toBe(403);
+  });
+
+  test("FS-TEAM-SCOPE list filters by accessible teams; team A does not leak team B", async () => {
+    const admin = await devLogin(app, email("fs-teamscope-admin"));
+    const teamA = defaultTeamId(admin.orgId);
+    const teamB = await createSecondTeam(admin);
+
+    const spaceA = await createFilespace(admin, teamA, "team-a-docs");
+    const spaceB = await createFilespace(admin, teamB, "team-b-docs");
+
+    // org_admin sees everything.
+    const adminList = await app.inject({ method: "GET", url: "/api/v1/filespaces", headers: { cookie: admin.cookie } });
+    expect(adminList.statusCode).toBe(200);
+    const adminIds = (adminList.json() as { items: Array<{ id: string }> }).items.map((item) => item.id);
+    expect(adminIds).toContain(spaceA.id);
+    expect(adminIds).toContain(spaceB.id);
+
+    // viewer / team_admin invited through org membership land in the default team (team A) only.
+    const viewer = await inviteRole(admin, "viewer");
+    const teamAdmin = await inviteRole(admin, "team_admin");
+    const auditor = await inviteRole(admin, "auditor");
+
+    const viewerIds = (await (await app.inject({ method: "GET", url: "/api/v1/filespaces", headers: { cookie: viewer.cookie } })).json() as { items: Array<{ id: string }> }).items.map((item) => item.id);
+    expect(viewerIds).toContain(spaceA.id);
+    expect(viewerIds).not.toContain(spaceB.id);
+
+    const teamAdminIds = (await (await app.inject({ method: "GET", url: "/api/v1/filespaces", headers: { cookie: teamAdmin.cookie } })).json() as { items: Array<{ id: string }> }).items.map((item) => item.id);
+    expect(teamAdminIds).toContain(spaceA.id);
+    expect(teamAdminIds).not.toContain(spaceB.id);
+
+    // auditor sees all tenant filespaces (read-only role).
+    const auditorIds = (await (await app.inject({ method: "GET", url: "/api/v1/filespaces", headers: { cookie: auditor.cookie } })).json() as { items: Array<{ id: string }> }).items.map((item) => item.id);
+    expect(auditorIds).toContain(spaceA.id);
+    expect(auditorIds).toContain(spaceB.id);
+
+    // team_id query filter cannot override membership: viewer asking for team B gets an empty list.
+    const filtered = await app.inject({
+      method: "GET",
+      url: `/api/v1/filespaces?team_id=${teamB}`,
+      headers: { cookie: viewer.cookie },
+    });
+    expect(filtered.statusCode).toBe(200);
+    expect((filtered.json() as { items: Array<{ id: string }> }).items).toEqual([]);
+  });
+
+  test("FS-LIKE-PREFIX escapes underscore in directory listings", async () => {
+    const admin = await devLogin(app, email("fs-like-admin"));
+    const space = await createFilespace(admin, defaultTeamId(admin.orgId));
+
+    await uploadFile(admin, space.id, "a_b.txt", "underscore");
+    await uploadFile(admin, space.id, "axb.txt", "plain");
+
+    // `a_` must match the literal underscore (a_b.txt), not act as a single-char wildcard that
+    // would also surface axb.txt.
+    const underscoreList = await app.inject({
+      method: "GET",
+      url: `/api/v1/filespaces/${space.id}/files?directory=a_`,
+      headers: { cookie: admin.cookie },
+    });
+    expect(underscoreList.statusCode).toBe(200);
+    const underscorePaths = (underscoreList.json() as { items: Array<{ path: string }> }).items.map((item) => item.path);
+    expect(underscorePaths).toEqual(["a_b.txt"]);
+  });
+
+  test("FS-SOFT-DELETE-RECREATE reuses a soft-deleted name without a unique conflict", async () => {
+    const admin = await devLogin(app, email("fs-recreate-admin"));
+    const teamId = defaultTeamId(admin.orgId);
+
+    const first = await createFilespace(admin, teamId, "reusable");
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/v1/filespaces/${first.id}`,
+      headers: headers(admin),
+    });
+    expect(deleted.statusCode).toBe(204);
+
+    // Same name in the same team must succeed now that the partial unique index only covers
+    // non-deleted rows.
+    const second = await app.inject({
+      method: "POST",
+      url: "/api/v1/filespaces",
+      headers: headers(admin),
+      payload: { team_id: teamId, name: "reusable", retention_days: 30 },
+    });
+    expect(second.statusCode).toBe(201);
+    expect((second.json() as { id: string }).id).not.toBe(first.id);
+
+    // A live duplicate is still rejected with 409.
+    const duplicate = await app.inject({
+      method: "POST",
+      url: "/api/v1/filespaces",
+      headers: headers(admin),
+      payload: { team_id: teamId, name: "reusable", retention_days: 30 },
+    });
+    expect(duplicate.statusCode).toBe(409);
   });
 });

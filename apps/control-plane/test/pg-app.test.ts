@@ -548,6 +548,48 @@ describe.skipIf(!adminUrl)("control-plane on PostgreSQL as opencode_app", () => 
     expect(lineage.eventStates).toEqual(expect.arrayContaining(["queued", "running", "succeeded"]));
   }, 60_000);
 
+  test("P1 FileSpace create/list/download runs over the app's request tenant scope", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const owner = await devLogin(app, `pg-p1-fs-${suffix}@example.com`);
+    const teamId = await admin(async (client) => {
+      const result = await client.query<{ id: string }>(
+        "SELECT id FROM teams WHERE org_id = $1 AND is_default = TRUE LIMIT 1",
+        [owner.orgId],
+      );
+      return result.rows[0]?.id;
+    });
+    expect(teamId).toBeDefined();
+    const defaultTeamId = teamId!;
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/filespaces",
+      headers: headers(owner),
+      payload: { team_id: defaultTeamId, name: `pg-fs-${suffix}`, retention_days: 30 },
+    });
+    expect(created.statusCode).toBe(201);
+    const spaceId = (created.json() as { id: string }).id;
+
+    const list = await app.inject({ method: "GET", url: "/api/v1/filespaces", headers: { cookie: owner.cookie } });
+    expect(list.statusCode).toBe(200);
+    expect((list.json() as { items: Array<{ id: string }> }).items.some((item) => item.id === spaceId)).toBe(true);
+
+    // Metadata is written to the owning tenant only, and the tenant scope is the request session.
+    const owned = await admin(async (client) => {
+      const row = await client.query<{ org_id: string; team_id: string }>(
+        "SELECT org_id, team_id FROM filespaces WHERE id = $1 AND org_id = $2",
+        [spaceId, owner.orgId],
+      );
+      const foreign = await client.query<{ id: string }>(
+        "SELECT id FROM filespaces WHERE id = $1 AND org_id = $2",
+        [spaceId, tenantB.orgId],
+      );
+      return { row: row.rows, foreign: foreign.rows };
+    });
+    expect(owned.row).toEqual([{ org_id: owner.orgId, team_id: defaultTeamId }]);
+    expect(owned.foreign).toEqual([]);
+  });
+
   test("OIDC domain mapping + JIT runs under RLS and identity-level users policy", async () => {
     const address = `pg-jit-${crypto.randomUUID().slice(0, 6)}@${jitDomain}`;
     const cookie = await mockOidcLogin(address);

@@ -60,6 +60,7 @@ export function statusFor(code: ApiErrorCode): number {
     case "database_unavailable":
     case "orchestrator_unavailable":
     case "model_gateway_unavailable":
+    case "storage_unavailable":
       return 503;
     case "upstream_error":
       return 502;

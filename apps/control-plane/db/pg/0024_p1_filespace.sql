@@ -23,9 +23,9 @@ CREATE TABLE IF NOT EXISTS filespaces (
   created_at bigint NOT NULL,
   updated_at bigint NOT NULL,
   UNIQUE (id, org_id),
-  UNIQUE (org_id, name),
   FOREIGN KEY (team_id, org_id) REFERENCES teams(id, org_id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_filespaces_org_name_active ON filespaces(org_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_filespaces_org_team ON filespaces(org_id, team_id);
 CREATE INDEX IF NOT EXISTS idx_filespaces_org_deleted ON filespaces(org_id, deleted_at);
 

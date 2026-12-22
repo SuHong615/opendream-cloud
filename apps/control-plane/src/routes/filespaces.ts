@@ -21,7 +21,7 @@ import {
   type CloudFileRow,
   type FileSpaceRow,
 } from "../repositories/filespaces";
-import { isTeamAdmin, isTeamMember } from "../repositories/teams";
+import { isTeamAdmin, isTeamMember, listAdminTeamIds, listTeamIdsForUser } from "../repositories/teams";
 import { auditFromRequest } from "../services/audit";
 import { requirePermission } from "../services/authz";
 import { fileStorageFor } from "../services/file-storage";
@@ -114,6 +114,18 @@ function decodeContent(value: string, encoding: "base64" | "utf8"): Uint8Array {
   return new Uint8Array(Buffer.from(value, "utf8"));
 }
 
+function requireStorage(ctx: AppContext) {
+  const storage = fileStorageFor(ctx);
+  if (!storage) {
+    throw new ApiError({
+      code: "storage_unavailable",
+      message: "object storage is not configured",
+      reason: "storage_unavailable",
+    });
+  }
+  return storage;
+}
+
 export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.post("/api/v1/filespaces", async (request, reply) => {
     const principal = await requireSession(ctx, request);
@@ -178,9 +190,25 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
       request.query ?? {},
       "query",
     );
+    const role = canonicalRole(principal.role);
+    const queryTeamId = query.team_id;
+    const teamIds =
+      role === "org_admin" || role === "auditor"
+        ? undefined
+        : role === "team_admin"
+          ? queryTeamId
+            ? (await isTeamAdmin(ctx, principal.orgId, queryTeamId, principal.userId))
+              ? [queryTeamId]
+              : []
+            : await listAdminTeamIds(ctx, principal.orgId, principal.userId)
+          : queryTeamId
+            ? (await isTeamMember(ctx, principal.orgId, queryTeamId, principal.userId))
+              ? [queryTeamId]
+              : []
+            : await listTeamIdsForUser(ctx, principal.orgId, principal.userId);
     const page = await listFileSpaces(ctx, {
       orgId: principal.orgId,
-      teamId: query.team_id,
+      teamIds,
       limit: query.limit ?? 20,
       offset: query.offset ?? 0,
     });
@@ -285,7 +313,7 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
         message: `file exceeds the ${MAX_CLOUD_FILE_BYTES} byte upload limit`,
       });
     }
-    const storage = fileStorageFor(ctx);
+    const storage = requireStorage(ctx);
     const key = `${principal.orgId}/${filespaceId}/${path}`;
     const stored = await storage.put(key, bytes, contentType);
     const row = await upsertCloudFile(ctx, {
@@ -323,7 +351,7 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
     const row = await findCloudFile(ctx, principal.orgId, filespaceId, fileId);
     if (!row || row.is_dir) throw notFound("file not found");
     if (!row.storage_key) throw new ApiError({ code: "not_found", message: "file content is unavailable" });
-    const storage = fileStorageFor(ctx);
+    const storage = requireStorage(ctx);
     let object: Awaited<ReturnType<typeof storage.get>>;
     try {
       object = await storage.get(row.storage_key);
@@ -340,7 +368,8 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
       detail: { filespace_id: filespaceId, path: row.path, size: Number(row.size) },
     });
     reply.header("content-type", object.contentType ?? row.content_type ?? "application/octet-stream");
-    reply.header("content-disposition", `inline; filename="${row.name.replace(/"/g, "")}"`);
+    reply.header("content-disposition", `attachment; filename="${row.name.replace(/"/g, "")}"`);
+    reply.header("x-content-type-options", "nosniff");
     if (row.sha256) reply.header("x-content-sha256", row.sha256);
     return reply.send(Buffer.from(object.body));
   });

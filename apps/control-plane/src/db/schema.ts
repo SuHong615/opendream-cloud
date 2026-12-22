@@ -405,7 +405,7 @@ export const filespaces = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   (table) => [
-    uniqueIndex("uq_filespaces_org_name").on(table.orgId, table.name),
+    uniqueIndex("uq_filespaces_org_name").on(table.orgId, table.name).where(sql`${table.deletedAt} IS NULL`),
     index("idx_filespaces_org_team").on(table.orgId, table.teamId),
   ],
 );
