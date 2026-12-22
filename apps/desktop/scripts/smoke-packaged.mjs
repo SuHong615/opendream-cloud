@@ -7,7 +7,8 @@
 //   3) 启动打包/安装后的桌面应用（OPENDREAM_SMOKE=1），应用内真实请求 200 与 401
 //   4) 汇总证据写入 Job Summary 与 smoke-evidence.json
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,6 +59,12 @@ const CP_PORT = 4567;
 const CP_URL = `http://127.0.0.1:${CP_PORT}`;
 const evidenceDir = join(DESKTOP_ROOT, "release-artifacts", PLATFORM === "macos" ? "macos" : "windows-x64");
 const evidenceFile = join(evidenceDir, "smoke-evidence.json");
+// Temporary smoke control-plane state (SQLite db, opencode config, app evidence) lives outside
+// the uploaded artifact directory so only smoke-evidence.json ships with the distribution.
+const tempDir = mkdtempSync(join(tmpdir(), "opendream-smoke-"));
+const smokeDbPath = join(tempDir, "smoke-control-plane.sqlite");
+const smokeOpenCodeConfig = join(tempDir, "smoke-opencode.json");
+const smokeAppEvidence = join(tempDir, "smoke-app-evidence.json");
 mkdirSync(evidenceDir, { recursive: true });
 
 function log(msg) {
@@ -128,10 +135,10 @@ async function main() {
       NODE_ENV: "test",
       HOST: "127.0.0.1",
       PORT: String(CP_PORT),
-      DATABASE_PATH: join(evidenceDir, "smoke-control-plane.sqlite"),
+      DATABASE_PATH: smokeDbPath,
       ALLOW_DEV_LOGIN: "1",
       SEED_DEV: "true",
-      OPENCODE_CONFIG_OUT: join(evidenceDir, "smoke-opencode.json"),
+      OPENCODE_CONFIG_OUT: smokeOpenCodeConfig,
       MOCK_PROVISION_MS: "1",
       MCP_HUB_URL: "http://127.0.0.1:1",
     },
@@ -176,7 +183,7 @@ async function main() {
     log("device token claimed");
 
     // 3) Launch the packaged app in smoke mode.
-    const smokeOut = join(evidenceDir, "smoke-app-evidence.json");
+    const smokeOut = smokeAppEvidence;
     const args = platform.exec(appPath);
     log(`launching packaged app: ${args.join(" ")}`);
     const child = spawn(args[0], [...args.slice(1)], {
@@ -235,6 +242,7 @@ async function main() {
     }
   } finally {
     try { controlPlane.kill(); } catch { /* ignore */ }
+    try { rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }
 
