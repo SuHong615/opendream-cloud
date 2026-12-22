@@ -8,7 +8,7 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 企业门户 / 桌面端 | ✅ 公开门户 `/`（双引擎介绍/下载/控制台入口）；`/devices` 配对与设备管理；`apps/desktop` Electron；模型经控制面代理、MCP 自动同步；桌面端不含应用中心 |
+| 企业门户 / 桌面端 | ✅ 公开门户 `/`（双引擎介绍/构建入口/控制台入口）；`/devices` 配对与设备管理；`apps/desktop` Electron；模型经控制面代理、MCP 自动同步；桌面端不含应用中心；Windows x64 NSIS + macOS x64/arm64 DMG/ZIP 由 GitHub Actions 构建 `unsigned-dev` artifact（未签名/未公证/无自动更新），门户不再提供 404 直链，见 [桌面端发行说明](../05-delivery/DESKTOP-DISTRIBUTION.md) |
 | LoopForge 编排模块 | ✅ MVP：`/orchestration/loopforge` 独立编排模块，**Main Bot 工作台 + 角色注册表**，聚合 SOP/需求/军团/战役/审批/能力/评测/治理；**SOP 画布设计器 + 连线/版本对比/回滚 + 执行器注册表/探测**；**SquadRun/AgentRun SQLite 持久化 + 可选 Postgres overlay**；旧 `/workflows/loopforge` 重定向；设计 [LOOPFORGE-INTEGRATION](../02-architecture/LOOPFORGE-INTEGRATION.md) |
 | V4 私有化架构 | ✅ [ARCH-V4-ONPREM](../02-architecture/ARCH-V4-ONPREM.md)：AgentCore 对标、云依赖→开源矩阵、异步/HA；凭证中心、Agent 类型/模板、**DatabasePort + Postgres 双适配器测试**、**Outbox + NATS + Redis + DLQ 页面**、K8s HA/观测/备份演练 |
 | --- | --- |
@@ -199,3 +199,11 @@ P1/P2/P3 三条设计流并行推进，但：
 | Terraform 静态 | `python scripts/verify/terraform-static.py` | PASS（11 resources，prevent_destroy×3） |
 | 契约 | yaml + `$ref` | **1.1.0 / 97 paths / 131 ops / 98 schemas**，csrf 已纳入 |
 | 契约 diff | `bun test apps/control-plane/test/contract.test.ts` | **5/5 PASS**，allowlist 仅 dev-login/healthz/readyz |
+
+## 12. 桌面端发行切片（2026-12-22，P1 item 26）
+
+- 现状：`apps/desktop` 补齐 Windows x64 NSIS 与 macOS x64/arm64 DMG+ZIP 打包配置；`.github/workflows/desktop-build.yml` 在 `windows-latest` / `macos-latest` 矩阵构建真实安装包并上传 artifact + `SHA256SUMS-*.txt` + `build-manifest.json`。
+- 门户：`/` 与 `/devices` 移除 `/downloads/OpenDreamCode-Setup.exe` 与 `/releases/latest` 假入口，改为展示 `unsigned-dev` 状态与 GitHub Actions artifact 获取方式；`apps/console/public/downloads/` 不托管二进制。
+- 边界：P1 桌面端只做查看、审批、通知、轻应用；完整离线写入放 P2，Cloud 始终是唯一权威状态源。本切片不改 control-plane、不触碰 mobile / FileSpace，不启动本地服务。
+- 未完成：Windows Authenticode 签名、Apple Developer ID 签名与公证、自动更新、GitHub Release / 公开静态托管/CDN；当前所有产物仅为内部开发验证用 `unsigned-dev`。
+- 详情：[DESKTOP-DISTRIBUTION.md](../05-delivery/DESKTOP-DISTRIBUTION.md)。

@@ -1,0 +1,80 @@
+name: desktop-build
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-build.yml"
+      - "apps/desktop/**"
+      - "apps/console/app/page.tsx"
+      - "apps/console/app/devices/page.tsx"
+      - "apps/console/lib/desktop-distribution.ts"
+      - "apps/console/test/desktop-distribution.test.ts"
+  push:
+    branches: [main, dev]
+    paths:
+      - ".github/workflows/desktop-build.yml"
+      - "apps/desktop/**"
+      - "apps/console/app/page.tsx"
+      - "apps/console/app/devices/page.tsx"
+      - "apps/console/lib/desktop-distribution.ts"
+      - "apps/console/test/desktop-distribution.test.ts"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  BUILD_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            script: "dist:win"
+            artifact_name: opendream-code-windows-x64-unsigned-dev
+          - os: macos-latest
+            platform: macos
+            script: "dist:mac"
+            artifact_name: opendream-code-macos-unsigned-dev
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Build unsigned development packages
+        working-directory: apps/desktop
+        run: npm run ${{ matrix.script }}
+
+      - name: Verify packages and generate SHA-256
+        working-directory: apps/desktop
+        run: node scripts/collect-artifacts.mjs ${{ matrix.platform }}
+
+      - name: Upload unsigned development artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: apps/desktop/release-artifacts/${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
