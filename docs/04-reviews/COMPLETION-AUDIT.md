@@ -21,7 +21,7 @@
 | M11 记忆与经验库 | ✅ MVP | `memory-service:4107` mem0 内部 + experience + 门面；QA 7/7 | 向量库/真模型未接 |
 | M12 运营与 FinOps | ✅ MVP | usage/quotas/budget 字段、org 配额；`/org`、`/usage` | 预算告警/发票/成本分摊未做 |
 | LoopForge 编排模块 | ✅ MVP | `/orchestration/loopforge` 独立编排模块：**Main Bot 工作台（会话→战役）**、**角色注册表（Prompt/模型/执行器/Skills/MCP/Rules/交付物/门禁）**、SOP 模板/定义、**SOP 画布设计器（拖拽/连线/角色/节点属性/版本对比/回滚）**、军团、需求、战役与运行、审批、能力（执行器注册表 + CLI 探测）、评测、治理；**SquadRun/AgentRun SQLite 持久化 + 可选 Postgres 双写/overlay**；设计见 [LOOPFORGE-INTEGRATION](../02-architecture/LOOPFORGE-INTEGRATION.md) | NATS/K8s HA 待补 |
-| 企业门户 / 桌面端双引擎 | ✅ MVP | 公开门户 `/`；控制台 `/devices` 配对与设备管理；`apps/desktop` Electron 本地引擎；模型与 MCP 自动同步；桌面端不含应用中心 | Windows 安装包签名/自动更新待补 |
+| 企业门户 / 桌面端双引擎 | ✅ MVP | 公开门户 `/`；控制台 `/devices` 配对与设备管理；`apps/desktop` Electron 本地引擎；模型与 MCP 自动同步；桌面端不含应用中心；Windows x64 NSIS 与 macOS x64/arm64 DMG/ZIP 由 `desktop-build.yml` CI 矩阵产出 `unsigned-dev` artifact（见 [DESKTOP-DISTRIBUTION.md](../05-delivery/DESKTOP-DISTRIBUTION.md)） | Windows Authenticode / Apple Developer ID 签名与公证、自动更新、GitHub Release / 公开静态托管待补；P1 仅查看/审批/通知/轻应用，完整离线写入在 P2 |
 
 ## 2. 架构与契约
 

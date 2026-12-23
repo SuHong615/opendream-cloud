@@ -7,6 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Button, ErrorState, Skeleton } from "@/components/ui";
 import { ApiError, api, formatTime } from "@/lib/api";
+import {
+  DESKTOP_BUILD_WORKFLOW_URL,
+  DESKTOP_P1_SCOPE,
+  DESKTOP_SIGNING_STATUS,
+} from "@/lib/desktop-distribution";
 
 interface Device { id: string; name: string; platform: string; last_seen_at: string | null; created_at: string }
 
@@ -68,7 +73,16 @@ export default function DevicesPage() {
             <p className="oc-subtitle">OpenDream Code 使用独立设备 token；在此生成配对码、查看或断开设备。桌面端不含应用中心。</p>
           </div>
           <div className="flex gap-2">
-            <a href="https://github.com/SuHong615/opendream-cloud/releases/latest" className="oc-btn oc-btn-sm">下载桌面端</a>
+            <a
+              href={DESKTOP_BUILD_WORKFLOW_URL}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="devices-desktop-build"
+              className="oc-btn oc-btn-sm"
+              title="打开 GitHub Actions 查看桌面端构建，下载 unsigned-dev artifact"
+            >
+              获取桌面端构建
+            </a>
             <Button variant="primary" loading={busy} onClick={() => void createPairing()} data-testid="devices-pair">生成配对码</Button>
           </div>
         </div>
@@ -106,6 +120,8 @@ export default function DevicesPage() {
               <li>· 不包含应用中心</li>
             </ul>
             <p className="mt-4 text-xs text-fg-tertiary">桌面端源码：apps/desktop；需本机安装 opencode。</p>
+            <p className="mt-2 text-xs text-fg-tertiary">构建状态：{DESKTOP_SIGNING_STATUS}（未签名、未公证，无自动更新）。请从 GitHub Actions 的 desktop-build 工作流下载 artifact，并核对 SHA256SUMS。</p>
+            <p className="mt-2 text-xs text-fg-tertiary">P1 范围：{DESKTOP_P1_SCOPE}。</p>
           </aside>
         </div>
       </div>

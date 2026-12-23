@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "OpenDream",
+    "slug": "opendream-mobile",
+    "version": "0.1.0",
+    "scheme": "opendream",
+    "orientation": "portrait",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "cloud.opendream.mobile"
+    },
+    "android": {
+      "package": "cloud.opendream.mobile"
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}

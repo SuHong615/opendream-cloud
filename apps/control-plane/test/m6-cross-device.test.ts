@@ -3,6 +3,7 @@
 // Author: suhong
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FastifyInstance } from "fastify";
+import { findApprovedInvocationApproval } from "../src/repositories/mcp-gateway";
 import { devLogin, headers, setupHarness, type AuthSession, type TestHarness } from "./helpers/app";
 
 let harness: TestHarness;
@@ -35,6 +36,31 @@ async function inviteRole(admin: AuthSession, role: Role): Promise<AuthSession> 
   });
   expect(response.statusCode).toBe(201);
   return devLogin(app, address);
+}
+async function addTeamMember(
+  admin: AuthSession,
+  teamId: string,
+  session: AuthSession,
+  role: "team_admin" | "member",
+): Promise<void> {
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/v1/teams/${teamId}/members`,
+    headers: headers(admin),
+    payload: { email: session.email, role },
+  });
+  expect(response.statusCode).toBe(201);
+}
+
+async function createTeam(admin: AuthSession, name: string): Promise<string> {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/v1/teams",
+    headers: headers(admin),
+    payload: { name },
+  });
+  expect(response.statusCode).toBe(201);
+  return (response.json() as { id: string }).id;
 }
 
 function defaultTeamId(orgId: string): string {
@@ -390,8 +416,9 @@ describe("P0-M6 cross-device minimal loop", () => {
     expect(byId.has(mcpApproval)).toBe(true);
     expect(byId.get(appEntitlement.entitlementId)!.source).toBe("app_entitlement");
     expect(byId.get(appEntitlement.entitlementId)!.action_endpoint).toBe(
-      `/api/v1/app-entitlements/${appEntitlement.entitlementId}/approve`,
+      `/api/v1/approvals/${appEntitlement.entitlementId}/decision`,
     );
+    expect(byId.get(mcpApproval)!.action_endpoint).toBe(`/api/v1/approvals/${mcpApproval}/decision`);
     expect(byId.get(mcpApproval)!.source).toBe("mcp_tool");
     expect(byId.get(mcpApproval)!.metadata.tool_name).toBe("doc.write");
 
@@ -438,5 +465,218 @@ describe("P0-M6 cross-device minimal loop", () => {
     expect((secondPage.json() as { items: Array<{ id: string }> }).items[0]!.id).not.toBe(
       (firstPage.json() as { items: Array<{ id: string }> }).items[0]!.id,
     );
+  });
+
+  test("M6-APPROVAL-DECISION is idempotent, scoped, CSRF-protected and audited once", async () => {
+    const admin = await devLogin(app, email("m6-decision-admin"));
+    const teamAdmin = await inviteRole(admin, "team_admin");
+    const builder = await inviteRole(admin, "builder");
+    const secondBuilder = await inviteRole(admin, "builder");
+    const auditor = await inviteRole(admin, "auditor");
+    const defaultTeam = defaultTeamId(admin.orgId);
+    await addTeamMember(admin, defaultTeam, teamAdmin, "team_admin");
+    await addTeamMember(admin, defaultTeam, builder, "member");
+
+    const appApproval = seedAppEntitlement(admin.orgId, builder.userId, defaultTeam);
+    const selfAppApproval = seedAppEntitlement(admin.orgId, admin.userId, defaultTeam);
+    const mcpApproval = seedMcpApproval(admin.orgId, defaultTeam, builder.userId);
+    const mcpRejectApproval = seedMcpApproval(admin.orgId, defaultTeam, secondBuilder.userId);
+    const selfMcpApproval = seedMcpApproval(admin.orgId, defaultTeam, admin.userId);
+    const otherTeam = await createTeam(admin, "M6 other team");
+    const otherTeamApp = seedAppEntitlement(admin.orgId, builder.userId, otherTeam);
+    const otherTeamMcp = seedMcpApproval(admin.orgId, otherTeam, builder.userId);
+
+    const listed = await app.inject({ method: "GET", url: "/api/v1/approvals", headers: { cookie: admin.cookie } });
+    expect(listed.statusCode).toBe(200);
+    const listedById = new Map(
+      (listed.json() as { items: Array<{ id: string; action_endpoint: string | null }> }).items.map((item) => [item.id, item]),
+    );
+    for (const id of [appApproval.entitlementId, mcpApproval, mcpRejectApproval, selfAppApproval.entitlementId]) {
+      expect(listedById.get(id)?.action_endpoint).toBe(`/api/v1/approvals/${id}/decision`);
+    }
+
+    const noCsrf = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: { cookie: teamAdmin.cookie },
+      payload: { source: "app_entitlement", decision: "approve" },
+    });
+    expect(noCsrf.statusCode).toBe(403);
+    expect((noCsrf.json() as ErrorBody).error.details?.reason).toBe("csrf");
+
+    const builderDecision = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(builder),
+      payload: { source: "app_entitlement", decision: "approve" },
+    });
+    expect(builderDecision.statusCode).toBe(403);
+
+    const auditorDecision = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(auditor),
+      payload: { source: "app_entitlement", decision: "reject" },
+    });
+    expect(auditorDecision.statusCode).toBe(403);
+
+    const selfAppDecision = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${selfAppApproval.entitlementId}/decision`,
+      headers: headers(admin),
+      payload: { source: "app_entitlement", decision: "approve" },
+    });
+    expect(selfAppDecision.statusCode).toBe(403);
+    expect((selfAppDecision.json() as ErrorBody).error.details?.reason).toBe("applicant_cannot_decide");
+
+    const selfMcpDecision = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${selfMcpApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "approve" },
+    });
+    expect(selfMcpDecision.statusCode).toBe(403);
+    expect((selfMcpDecision.json() as ErrorBody).error.details?.reason).toBe("applicant_cannot_decide");
+
+    const outOfScopeApp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${otherTeamApp.entitlementId}/decision`,
+      headers: headers(teamAdmin),
+      payload: { source: "app_entitlement", decision: "approve" },
+    });
+    expect(outOfScopeApp.statusCode).toBe(403);
+    expect((outOfScopeApp.json() as ErrorBody).error.details?.reason).toBe("team_scope");
+
+    const outOfScopeMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${otherTeamMcp}/decision`,
+      headers: headers(teamAdmin),
+      payload: { source: "mcp_tool", decision: "approve" },
+    });
+    expect(outOfScopeMcp.statusCode).toBe(403);
+    expect((outOfScopeMcp.json() as ErrorBody).error.details?.reason).toBe("team_scope");
+
+    const approvedApp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(teamAdmin),
+      payload: { source: "app_entitlement", decision: "approve", reason: "approved on mobile" },
+    });
+    expect(approvedApp.statusCode).toBe(200);
+    expect(approvedApp.json()).toMatchObject({
+      id: appApproval.entitlementId,
+      source: "app_entitlement",
+      status: "approved",
+      changed: true,
+      decided_by: teamAdmin.userId,
+      comment: "approved on mobile",
+    });
+
+    const repeatedApp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(teamAdmin),
+      payload: { source: "app_entitlement", decision: "approve", reason: "retry" },
+    });
+    expect(repeatedApp.statusCode).toBe(200);
+    expect(repeatedApp.json()).toMatchObject({
+      status: "approved",
+      changed: false,
+      decided_by: teamAdmin.userId,
+    });
+
+    const conflictingApp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(teamAdmin),
+      payload: { source: "app_entitlement", decision: "reject" },
+    });
+    expect(conflictingApp.statusCode).toBe(409);
+    expect((conflictingApp.json() as ErrorBody).error.reason).toBe("invalid_state_transition");
+    expect(auditCount("approval.decided", appApproval.entitlementId)).toBe(1);
+
+    const approvedMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "approve", reason: "one-time tool approval" },
+    });
+    expect(approvedMcp.statusCode).toBe(200);
+    expect(approvedMcp.json()).toMatchObject({
+      id: mcpApproval,
+      source: "mcp_tool",
+      status: "approved",
+      changed: true,
+      decided_by: admin.userId,
+      comment: "one-time tool approval",
+    });
+
+    const repeatedMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "approve" },
+    });
+    expect(repeatedMcp.statusCode).toBe(200);
+    expect(repeatedMcp.json()).toMatchObject({ status: "approved", changed: false });
+
+    const conflictingMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "reject" },
+    });
+    expect(conflictingMcp.statusCode).toBe(409);
+    expect((conflictingMcp.json() as ErrorBody).error.reason).toBe("invalid_state_transition");
+    expect(auditCount("approval.decided", mcpApproval)).toBe(1);
+
+    const mcpRow = harness.ctx.sqlite
+      .query<{ status: string; decided_by: string | null }, [string]>("SELECT status, decided_by FROM approvals WHERE id = ?")
+      .get(mcpApproval);
+    expect(mcpRow).toEqual({ status: "approved", decided_by: admin.userId });
+    expect(
+      await findApprovedInvocationApproval(harness.ctx, admin.orgId, "tool-doc-write", builder.userId),
+    ).toBe(mcpApproval);
+
+    const rejectedMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpRejectApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "reject", reason: "not needed" },
+    });
+    expect(rejectedMcp.statusCode).toBe(200);
+    expect(rejectedMcp.json()).toMatchObject({ status: "rejected", changed: true });
+
+    const repeatedReject = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpRejectApproval}/decision`,
+      headers: headers(admin),
+      payload: { source: "mcp_tool", decision: "reject" },
+    });
+    expect(repeatedReject.statusCode).toBe(200);
+    expect(repeatedReject.json()).toMatchObject({ status: "rejected", changed: false });
+    expect(auditCount("approval.decided", mcpRejectApproval)).toBe(1);
+
+    const otherTenant = await devLogin(app, email("m6-decision-other"));
+    const crossTenantApp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${appApproval.entitlementId}/decision`,
+      headers: headers(otherTenant),
+      payload: { source: "app_entitlement", decision: "approve" },
+    });
+    expect(crossTenantApp.statusCode).toBe(404);
+    const crossTenantMcp = await app.inject({
+      method: "POST",
+      url: `/api/v1/approvals/${mcpApproval}/decision`,
+      headers: headers(otherTenant),
+      payload: { source: "mcp_tool", decision: "approve" },
+    });
+    expect(crossTenantMcp.statusCode).toBe(404);
+
+    const finalList = await app.inject({ method: "GET", url: "/api/v1/approvals", headers: { cookie: admin.cookie } });
+    const finalIds = (finalList.json() as { items: Array<{ id: string }> }).items.map((item) => item.id);
+    expect(finalIds).not.toContain(appApproval.entitlementId);
+    expect(finalIds).not.toContain(mcpApproval);
+    expect(finalIds).not.toContain(mcpRejectApproval);
   });
 });

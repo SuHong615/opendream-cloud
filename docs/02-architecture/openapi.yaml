@@ -7113,19 +7113,42 @@ paths:
     get:
       tags: [approvals]
       operationId: listApprovals
-      summary: Aggregate pending app and MCP approvals (read-only)
+      summary: Aggregate pending app and MCP approvals
       parameters:
       - {name: source, in: query, schema: {type: string, enum: [app_entitlement, mcp_tool]}}
       - $ref: '#/components/parameters/Limit'
       - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
       responses:
         '200':
-          description: Pending approval page; decisions stay on the original write endpoints
+          description: Pending approval page; decide through the approval decision endpoint
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApprovalList'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/approvals/{approvalId}/decision:
+    parameters:
+    - {name: approvalId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [approvals]
+      operationId: decideApproval
+      summary: Approve or reject a pending app-entitlement or MCP-tool approval (idempotent)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ApprovalDecisionRequest'}
+      responses:
+        '200':
+          description: Decision result; repeating the same decision returns changed false
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalDecision'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/filespaces:
     post:
       tags: [filespaces]
@@ -12220,6 +12243,34 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/ApprovalItem'}}
         next_offset: {type: [integer, 'null']}
+    ApprovalDecisionRequest:
+      type: object
+      required: [source, decision]
+      properties:
+        source: {type: string, enum: [app_entitlement, mcp_tool]}
+        decision: {type: string, enum: [approve, reject]}
+        reason: {type: string, maxLength: 500}
+    ApprovalDecision:
+      type: object
+      required: [id, source, status, changed, requested_by, team_id, resource, decided_by, decided_at, comment, request_id]
+      properties:
+        id: {type: string, format: uuid}
+        source: {type: string, enum: [app_entitlement, mcp_tool]}
+        status: {type: string, enum: [approved, rejected]}
+        changed: {type: boolean}
+        requested_by: {type: [string, 'null'], format: uuid}
+        team_id: {type: [string, 'null'], format: uuid}
+        resource:
+          type: object
+          required: [type, id, name]
+          properties:
+            type: {type: string, enum: [app_entitlement, mcp_tool]}
+            id: {type: string}
+            name: {type: [string, 'null']}
+        decided_by: {type: [string, 'null'], format: uuid}
+        decided_at: {type: [string, 'null'], format: date-time}
+        comment: {type: [string, 'null']}
+        request_id: {type: string}
     FileSpace:
       type: object
       required: [id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at]
