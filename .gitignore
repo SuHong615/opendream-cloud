@@ -1,4 +1,4 @@
-﻿# dependencies
+# dependencies
 node_modules/
 .pnpm-store/
 .turbo/
@@ -76,3 +76,7 @@ apps/console/public/downloads/*
 # memsearch self-test artifacts
 .memsearch-selftest/
 
+# Expo generated native projects and local state (prebuild is run in CI and cleaned)
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/ios/

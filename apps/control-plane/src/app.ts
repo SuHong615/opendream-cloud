@@ -269,7 +269,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/workspace-entitlements/:id/revoke" },
   { method: "DELETE", path: "/api/v1/workspace-entitlements/:id" },
   { method: "PATCH", path: "/api/v1/workspace-entitlements/:id" },
-  // P0-M6 cross-device minimal loop (device registry, notification feed, read-only approvals)
+  // P0-M6 cross-device minimal loop (device registry, notification feed, approvals)
   { method: "POST", path: "/api/v1/devices" },
   { method: "GET", path: "/api/v1/devices" },
   { method: "POST", path: "/api/v1/devices/:id/revoke" },
@@ -277,6 +277,7 @@ export const REGISTERED_ROUTES: ReadonlyArray<{ method: string; path: string }> 
   { method: "POST", path: "/api/v1/notifications/:id/read" },
   { method: "POST", path: "/api/v1/notifications/read-all" },
   { method: "GET", path: "/api/v1/approvals" },
+  { method: "POST", path: "/api/v1/approvals/:id/decision" },
   { method: "GET", path: "/api/v1/workspaces/me" },
   { method: "POST", path: "/api/v1/workspaces/me/ensure" },
   { method: "GET", path: "/api/v1/workspaces/:workspaceId" },

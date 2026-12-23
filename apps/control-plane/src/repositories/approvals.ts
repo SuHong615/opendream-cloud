@@ -5,11 +5,10 @@ import type { AppContext } from "../context";
 import { jsonObject } from "../lib/json";
 
 /**
- * P0-M6 read-only approval inbox.
+ * Cross-device approval inbox and decision persistence.
  *
- * The module never decides anything: app entitlement decisions keep using
- * `/api/v1/app-entitlements/:id/{approve,reject,revoke}` and MCP approvals stay on their existing
- * P1 write path. This read model only aggregates what is waiting.
+ * App entitlement decisions update `app_entitlements`; MCP tool invocation approvals update the
+ * generic `approvals` row that the MCP gateway reads before allowing a gated invocation.
  */
 export type ApprovalSource = "app_entitlement" | "mcp_tool";
 
@@ -30,6 +29,22 @@ export interface ApprovalItem {
   expires_at: number | null;
   action_endpoint: string | null;
   metadata: Record<string, unknown>;
+}
+
+export interface McpApprovalRow {
+  id: string;
+  org_id: string;
+  team_id: string | null;
+  subject_id: string;
+  action: string;
+  status: "pending" | "approved" | "rejected" | "canceled" | "expired";
+  requested_by: string | null;
+  decided_by: string | null;
+  comment: string | null;
+  metadata: unknown;
+  created_at: number;
+  decided_at: number | null;
+  expires_at: number | null;
 }
 
 interface AppEntitlementApprovalRow {
@@ -113,7 +128,7 @@ export async function listPendingApprovals(
         resource_name: row.app_name,
         created_at: row.created_at,
         expires_at: null,
-        action_endpoint: `/api/v1/app-entitlements/${row.id}/approve`,
+        action_endpoint: `/api/v1/approvals/${row.id}/decision`,
         metadata: { team_name: row.team_name },
       });
     }
@@ -146,9 +161,7 @@ export async function listPendingApprovals(
         resource_name: toolName,
         created_at: row.created_at,
         expires_at: row.expires_at,
-        // MCP invocation approvals are still P1 on the write side; this read model exposes no
-        // decision endpoint until that decision path is frozen.
-        action_endpoint: null,
+        action_endpoint: `/api/v1/approvals/${row.id}/decision`,
         metadata,
       });
     }
@@ -158,4 +171,40 @@ export async function listPendingApprovals(
   const page = items.slice(input.offset, input.offset + input.limit);
   const hasMore = items.length > input.offset + input.limit;
   return { items: page, nextOffset: hasMore ? input.offset + input.limit : null };
+}
+
+export async function findMcpInvocationApproval(
+  ctx: AppContext,
+  orgId: string,
+  id: string,
+): Promise<McpApprovalRow | null> {
+  return ctx.dbPort.get<McpApprovalRow>(
+    `SELECT id, org_id, team_id, subject_id, action, status, requested_by, decided_by, comment,
+            metadata, created_at, decided_at, expires_at
+       FROM approvals
+      WHERE org_id = ? AND id = ? AND subject_type = 'mcp_tool' AND action = 'invoke'`,
+    [orgId, id],
+  );
+}
+
+export async function decideMcpInvocationApproval(
+  ctx: AppContext,
+  input: {
+    orgId: string;
+    id: string;
+    status: "approved" | "rejected";
+    actorId: string;
+    comment: string | null;
+    now: number;
+  },
+): Promise<{ row: McpApprovalRow; changed: boolean } | null> {
+  const result = await ctx.dbPort.run(
+    `UPDATE approvals
+        SET status = ?, decided_by = ?, decided_at = ?, comment = ?
+      WHERE org_id = ? AND id = ? AND subject_type = 'mcp_tool' AND action = 'invoke'
+        AND status = 'pending'`,
+    [input.status, input.actorId, input.now, input.comment, input.orgId, input.id],
+  );
+  const row = await findMcpInvocationApproval(ctx, input.orgId, input.id);
+  return row ? { row, changed: result.changes === 1 } : null;
 }
