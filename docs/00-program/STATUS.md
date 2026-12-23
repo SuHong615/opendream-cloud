@@ -203,7 +203,10 @@ P1/P2/P3 三条设计流并行推进，但：
 ## 12. 桌面端发行切片（2026-12-22，P1 item 26）
 
 - 现状：`apps/desktop` 补齐 Windows x64 NSIS 与 macOS x64/arm64 DMG+ZIP 打包配置；`.github/workflows/desktop-build.yml` 在 `windows-latest` / `macos-latest` 矩阵构建真实安装包并上传 artifact + `SHA256SUMS-*.txt` + `build-manifest.json`。
-- 门户：`/` 与 `/devices` 移除 `/downloads/OpenDreamCode-Setup.exe` 与 `/releases/latest` 假入口，改为展示 `unsigned-dev` 状态与 GitHub Actions artifact 获取方式；`apps/console/public/downloads/` 不托管二进制。
-- 边界：P1 桌面端只做查看、审批、通知、轻应用；完整离线写入放 P2，Cloud 始终是唯一权威状态源。本切片不改 control-plane、不触碰 mobile / FileSpace，不启动本地服务。
+- 只读工作台：渲染器为最小真实 P1 工作台（任务/审批/通知），经设备 token 直读 `/api/v1/tasks|approvals|notifications`，四态（加载/空/错误/设备已撤销），无示例数据；本地 opencode 显式可选、非前置、不自动启动。审批/通知写复用移动端决策接口，桌面不另立状态源。
+- 双平台打包后 smoke：`scripts/smoke-packaged.mjs` 临时拉起 SQLite 控制面（用完即清），真实 200 读 + 伪 token 401，证据 `smoke-evidence.json` 随 artifact 上传；临时 DB/config 不进 artifact。
+- 证据（head `af0c432`）：`ci` build-test success（run 51383627334）；`desktop-build` workflow_dispatch success 双平台（run 51394883158，Windows 3m3s / macOS 4m26s）。Windows `OpenDreamCode-Setup-0.1.0-x64-unsigned.exe`（101,940,527 B，SHA-256 `b773fe5f44a351217542147546d5b451bacde364adbe3638636a4c82c6433bee`）；macOS x64/arm64 dmg+zip 共 4 件（SHA-256 见 PR #36）。双平台 smoke-evidence 均 `pageLoaded/workbenchVisible=true, tasks/approvals/notifications=200, revoked=401`。
+- 门户：`/` 与 `/devices` 移除 `/downloads/OpenDreamCode-Setup.exe` 与 `/releases/latest` 假入口，改为展示 `unsigned-dev` 状态与 GitHub Actions artifact 获取方式（保留 14 天）；`apps/console/public/downloads/` 不托管二进制。
+- 边界：P1 桌面端只做只读查看（任务/审批/通知）、轻应用；完整离线写入放 P2，Cloud 始终是唯一权威状态源。本切片仅放开控制面三个只读路由的设备 token 鉴权，不触碰 mobile / FileSpace，不启动本地常驻服务。
 - 未完成：Windows Authenticode 签名、Apple Developer ID 签名与公证、自动更新、GitHub Release / 公开静态托管/CDN；当前所有产物仅为内部开发验证用 `unsigned-dev`。
 - 详情：[DESKTOP-DISTRIBUTION.md](../05-delivery/DESKTOP-DISTRIBUTION.md)。
