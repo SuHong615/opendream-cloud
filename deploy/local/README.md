@@ -28,6 +28,11 @@ powershell -ExecutionPolicy Bypass -File D:\opencode\deploy\local\start.ps1
 powershell -ExecutionPolicy Bypass -File D:\opencode\deploy\local\stop.ps1
 ```
 
+> **MinIO 镜像前置说明**：默认栈的 `minio` 服务使用固定 tag 的 `bitnamilegacy/minio:2025.7.23`。
+> 官方 `minio/minio` 镜像在本环境无法从 daocloud 镜像仓库拉取（Docker Hub 的 minio 不可用），
+> 故改用可拉取的 Bitnami 构建。该镜像用 `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`（与官方一致），
+> 数据目录为 `/bitnami/minio/data`（compose 已挂载 `minio-data` 卷）。
+
 手动方式：
 
 ```bash
@@ -50,6 +55,7 @@ wsl -d opencode-docker -u root -- sh -c "cd /mnt/d/opencode/deploy/local && dock
 | 工作流引擎（内网） | http://localhost:4105 | `/healthz`；对外只经 control-plane 门面 `/api/v1/workflows/*` |
 | 数字人控制面（内网） | http://localhost:4106 | `/healthz`；对外只经 control-plane 门面 `/api/v1/dh/*`（RTC 媒体流本地不启用） |
 | 记忆服务（内网） | http://localhost:4107 | `/healthz`；对外只经 control-plane 门面 `/api/v1/memory/*`（内部 `MEMORY_API_KEY`） |
+| 对象存储 MinIO | http://localhost:9000（S3）/ http://localhost:9001（控制台） | 默认栈启动；凭证 `opendream` / `opendream-minio-change-me`；`opendream-files` 桶由 control-plane 首次上传时懒创建 |
 
 > **v3 新服务路由决策（task-43）**：`workflow-engine`、`digital-human` **只经 control-plane 门面**暴露（`/api/v1/workflows/*`、`/api/v1/dh/*`），
 > **不新增** local-gateway 的 `/workflows/*`、`/dh/*` 直路由（避免绕开 RBAC/审计）。生产同理：Higress 只把 `api.<domain>` 路由到 control-plane。
@@ -70,6 +76,7 @@ bun scripts/smoke-api.ts http://localhost:4000
 | --- | --- | --- |
 | 控制面 SQLite | `cp-data` | `D:\wsl\opencode-docker\ext4.vhdx` 内 |
 | 工作区 home/项目 | `ws-home` / `ws-project` | 同上 |
+| 对象存储 MinIO | `minio-data` | 同上（`/bitnami/minio/data`） |
 | 镜像层 | `/var/lib/docker` | 同上 |
 
 WSL 发行版整体可备份：`wsl --export opencode-docker D:\wsl\opencode-docker-backup.tar`。

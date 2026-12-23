@@ -2,7 +2,14 @@
 // Copyright 2026 suhong
 // Author: suhong
 import { createHash } from "node:crypto";
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import type { AppContext } from "../context";
 
 /**
@@ -12,10 +19,30 @@ import type { AppContext } from "../context";
  * returns a fake success: if object storage is not configured the adapter is unavailable and the
  * route refuses uploads. Tests may substitute the in-memory adapter so they exercise the full
  * metadata flow without talking to a bucket.
+ *
+ * Storage failures are raised as typed errors so the route can map them to the right HTTP status:
+ * a missing object is a client-visible 404, while an unreachable bucket/endpoint is a server-side
+ * 503 storage_unavailable and must never masquerade as "not found".
  */
 export interface StoredObject {
   body: Uint8Array;
   contentType: string | undefined;
+}
+
+/** The requested object key does not exist in storage (maps to 404). */
+export class StorageObjectNotFoundError extends Error {
+  constructor(message = "object not found") {
+    super(message);
+    this.name = "StorageObjectNotFoundError";
+  }
+}
+
+/** Object storage is unreachable / misconfigured / write failed (maps to 503). */
+export class StorageUnavailableError extends Error {
+  constructor(message = "object storage is unavailable") {
+    super(message);
+    this.name = "StorageUnavailableError";
+  }
 }
 
 export interface FileStorage {
@@ -40,8 +67,33 @@ function s3Client(ctx: AppContext): S3Client | undefined {
   });
 }
 
+function s3ErrorName(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const name = (error as { name?: unknown }).name;
+  return typeof name === "string" ? name : undefined;
+}
+
+/** GetObject on a missing key: S3/MinIO report `NoSuchKey`. */
+function isObjectMissing(error: unknown): boolean {
+  return s3ErrorName(error) === "NoSuchKey";
+}
+
+/** HeadBucket on a missing bucket: S3 reports `NotFound`, MinIO `NoSuchBucket`. */
+function isBucketMissing(error: unknown): boolean {
+  const name = s3ErrorName(error);
+  return name === "NoSuchBucket" || name === "NotFound";
+}
+
+/** CreateBucket raced with another writer that already owns/created the bucket. */
+function isBucketAlreadyExists(error: unknown): boolean {
+  const name = s3ErrorName(error);
+  return name === "BucketAlreadyOwnedByYou" || name === "BucketAlreadyExists";
+}
+
 export class S3FileStorage implements FileStorage {
   readonly kind = "s3" as const;
+  private bucketReady: Promise<void> | undefined;
+
   constructor(
     private readonly client: S3Client,
     private readonly bucket: string,
@@ -59,26 +111,67 @@ export class S3FileStorage implements FileStorage {
     return `${base}${key}`;
   }
 
+  /** Lazily create the bucket once per adapter instance; a failure is not cached so it can retry. */
+  private ensureBucket(): Promise<void> {
+    if (this.bucketReady) return this.bucketReady;
+    this.bucketReady = this.createBucketIfMissing().catch((error: unknown) => {
+      this.bucketReady = undefined;
+      throw error;
+    });
+    return this.bucketReady;
+  }
+
+  private async createBucketIfMissing(): Promise<void> {
+    try {
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      return;
+    } catch (error) {
+      if (!isBucketMissing(error)) throw new StorageUnavailableError("object storage bucket is unreachable");
+    }
+    try {
+      await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
+    } catch (error) {
+      // A concurrent writer may have created the bucket between HeadBucket and CreateBucket.
+      if (!isBucketAlreadyExists(error)) throw new StorageUnavailableError("object storage bucket creation failed");
+    }
+  }
+
   async put(key: string, body: Uint8Array, contentType: string): Promise<{ size: number; sha256: string }> {
-    await this.client.send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: this.key(key),
-        Body: body,
-        ContentType: contentType,
-      }),
-    );
-    return { size: body.byteLength, sha256: sha256Of(body) };
+    try {
+      await this.ensureBucket();
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: this.key(key),
+          Body: body,
+          ContentType: contentType,
+        }),
+      );
+      return { size: body.byteLength, sha256: sha256Of(body) };
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) throw error;
+      throw new StorageUnavailableError("object storage write failed");
+    }
   }
 
   async get(key: string): Promise<StoredObject> {
-    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.key(key) }));
-    const bytes = await result.Body!.transformToByteArray();
-    return { body: bytes, contentType: result.ContentType };
+    try {
+      const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.key(key) }));
+      const bytes = await result.Body!.transformToByteArray();
+      return { body: bytes, contentType: result.ContentType };
+    } catch (error) {
+      if (isObjectMissing(error)) throw new StorageObjectNotFoundError("object not found");
+      throw new StorageUnavailableError("object storage read failed");
+    }
   }
 
   async delete(key: string): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.key(key) }));
+    try {
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.key(key) }));
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) throw error;
+      throw new StorageUnavailableError("object storage delete failed");
+    }
   }
 }
 
@@ -94,7 +187,7 @@ export class InMemoryFileStorage implements FileStorage {
 
   async get(key: string): Promise<StoredObject> {
     const object = this.objects.get(key);
-    if (!object) throw new Error("object not found");
+    if (!object) throw new StorageObjectNotFoundError("object not found");
     return { body: object.body, contentType: object.contentType };
   }
 

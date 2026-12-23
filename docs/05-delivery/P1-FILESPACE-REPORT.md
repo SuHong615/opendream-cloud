@@ -26,6 +26,9 @@
 - 新增错误码 `storage_unavailable`（`API_ERROR_CODES`/`ERROR_REASONS`/`statusFor → 503`）。
 - 本地 compose 的 control-plane 注入与 minio 一致的 `S3_*`（`S3_ENDPOINT=http://minio:9000`、`S3_BUCKET=opendream-files`、`S3_ACCESS_KEY=opendream`、`S3_SECRET_KEY=opendream-minio-change-me`、`S3_REGION=us-east-1`、`S3_FORCE_PATH_STYLE=true`、`S3_PREFIX=opendream/files`）。
 - storage key = `${S3_PREFIX}/${orgId}/${filespaceId}/${path}`；sha256 由 Node `createHash` 计算。
+- **桶懒创建（评审 Blocker 4）**：`S3FileStorage` 首次上传/读取前 `HeadBucket`，桶不存在则 `CreateBucket`（并发竞态容忍 `BucketAlreadyOwnedByYou`/`BucketAlreadyExists`）；失败缓存不落地，下次重试。
+- **S3 错误分类（评审 Blocker 4）**：`put` 任何存储失败抛 `StorageUnavailableError`（`503 storage_unavailable`），绝不假成功；`get` 区分 `NoSuchKey` → `StorageObjectNotFoundError`（`404`）与其它不可达 → `503 storage_unavailable`。
+- **默认 compose 栈（评审 Blocker 4）**：`minio` 移出 `onprem` profile 进入默认 `docker compose up -d` 栈；镜像 `bitnamilegacy/minio:2025.7.23`（官方 `minio/minio:latest` 在本环境不可拉取）。
 
 ### API 与权限
 
@@ -76,7 +79,7 @@ SQLite HTTP 测试：`apps/control-plane/test/p1-filespace.test.ts`。
 
 对象存储 fail-closed 测试：
 
-- `apps/control-plane/test/p1-filespace-storage.test.ts`（单元级）：`fileStorageFor` 在非测试模式且未配置 S3 时返回 `undefined`；测试模式返回 `InMemoryFileStorage`；`S3FileStorage.fromContext` 有 S3_* 时返回 `s3`、无凭证时 `undefined`。
+- `apps/control-plane/test/p1-filespace-storage.test.ts`（单元级）：`fileStorageFor` 在非测试模式且未配置 S3 时返回 `undefined`；测试模式返回 `InMemoryFileStorage`；`S3FileStorage.fromContext` 有 S3_* 时返回 `s3`、无凭证时 `undefined`。评审 Blocker 4 后新增：用 fake `S3Client.send` 断言桶懒创建（`HeadBucket` → `CreateBucket` → `PutObject`）、桶已存在时跳过创建、并发创建竞态容忍、`put` 存储失败抛 `StorageUnavailableError`、`get` 对 `NoSuchKey` 抛 `StorageObjectNotFoundError`、对其它不可达抛 `StorageUnavailableError`（不依赖 `mock.module`，Bun 1.4.3 下 `mock.module` 进程内不可逆）。
 - `apps/control-plane/test/p1-filespace-storage-pg.test.ts`（HTTP 级，加入 CI PG 步骤）：以 `NODE_ENV=development` + PostgreSQL（未配置 S3_*）真实起 app，未配置 S3 → 上传返回 `503 storage_unavailable` 且 `cloud_files` 零行、无 `cloudfile.upload` 审计；未配置 S3 → 下载（已有 storage_key 元数据行）返回 `503 storage_unavailable`。
 
 > 说明：HTTP 级 fail-closed 需非测试 `NODE_ENV`（`buildApp` 规定 SQLite 仅测试模式可用），故放在 PG 测试文件；单元级断言用纯函数调用，不依赖 `mock.module`（Bun 1.4.3 的 `mock.module` 在同一进程内不可逆，`mock.restore()` 与动态 import 均无法恢复真实模块，故彻底弃用）。
@@ -100,6 +103,7 @@ PG 路由层真实请求证据：`apps/control-plane/test/pg-app.test.ts` 新增
 - **公开发布/分享**（外链、公开 URL、跨组织分享）：未实现，仅租户内团队范围可见。
 - **Pod 保留**（FileSpace 关联工作区/容器/Pod 保留策略）：未实现，`retention_days` 仅定义空间级保留窗口，尚未接后台 purge 任务。
 - **短期预签名上传/下载未实现**：P1 走 control-plane 代理字节（JSON 上传 + 下载回传字节），无 S3/MinIO presigned PUT/GET 直传数据面；大文件/分片/断点续传不在本内核范围。
+- **桶创建由 control-plane 懒完成**：compose 不依赖镜像内 `MINIO_DEFAULT_BUCKETS`（Bitnami 早期版本该变量有启动回归）；`opendream-files` 桶在首次上传时由 `S3FileStorage` `HeadBucket` → `CreateBucket` 创建。
 - 后台 purge：`retention_days` 已建模，但清理过期软删除行的 cron/job 未接；**软删除暂不回收对象字节**（`storage_key` 指向的对象仍保留在对象存储）。
 - 目录对象（`is_dir`）当前无显式创建端点，仅上传文件；目录列表由 path 前缀推导。
 

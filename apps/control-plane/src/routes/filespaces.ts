@@ -24,7 +24,7 @@ import {
 import { isTeamAdmin, isTeamMember, listAdminTeamIds, listTeamIdsForUser } from "../repositories/teams";
 import { auditFromRequest } from "../services/audit";
 import { requirePermission } from "../services/authz";
-import { fileStorageFor } from "../services/file-storage";
+import { fileStorageFor, StorageObjectNotFoundError, StorageUnavailableError } from "../services/file-storage";
 import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
 
 const uuid = z.string().uuid();
@@ -315,7 +315,19 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
     }
     const storage = requireStorage(ctx);
     const key = `${principal.orgId}/${filespaceId}/${path}`;
-    const stored = await storage.put(key, bytes, contentType);
+    let stored: Awaited<ReturnType<typeof storage.put>>;
+    try {
+      stored = await storage.put(key, bytes, contentType);
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) {
+        throw new ApiError({
+          code: "storage_unavailable",
+          message: "object storage is unavailable",
+          reason: "storage_unavailable",
+        });
+      }
+      throw error;
+    }
     const row = await upsertCloudFile(ctx, {
       orgId: principal.orgId,
       filespaceId,
@@ -355,8 +367,18 @@ export function registerFileSpaceRoutes(app: FastifyInstance, ctx: AppContext): 
     let object: Awaited<ReturnType<typeof storage.get>>;
     try {
       object = await storage.get(row.storage_key);
-    } catch {
-      throw new ApiError({ code: "not_found", message: "file content is unavailable" });
+    } catch (error) {
+      if (error instanceof StorageObjectNotFoundError) {
+        throw new ApiError({ code: "not_found", message: "file content is unavailable" });
+      }
+      if (error instanceof StorageUnavailableError) {
+        throw new ApiError({
+          code: "storage_unavailable",
+          message: "object storage is unavailable",
+          reason: "storage_unavailable",
+        });
+      }
+      throw error;
     }
     auditFromRequest(ctx, {
       request,
