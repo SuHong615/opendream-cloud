@@ -388,3 +388,49 @@ export const mcpCallLogs = sqliteTable("mcp_call_logs", {  id: text("id").primar
   traceId: text("trace_id"),
   createdAt: integer("created_at").notNull(),
 });
+
+/** P1 FileSpace (team-scoped) metadata; bytes live in object storage. */
+export const filespaces = sqliteTable(
+  "filespaces",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull(),
+    teamId: text("team_id").notNull(),
+    ownerUserId: text("owner_user_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    retentionDays: integer("retention_days").notNull().default(30),
+    deletedAt: integer("deleted_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_filespaces_org_name_active").on(table.orgId, table.name).where(sql`${table.deletedAt} IS NULL`),
+    index("idx_filespaces_org_team").on(table.orgId, table.teamId),
+  ],
+);
+
+/** P1 CloudFile metadata + object-storage reference. */
+export const cloudFiles = sqliteTable(
+  "cloud_files",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id").notNull(),
+    filespaceId: text("filespace_id").notNull(),
+    path: text("path").notNull(),
+    name: text("name").notNull(),
+    isDir: integer("is_dir").notNull().default(0),
+    contentType: text("content_type"),
+    size: integer("size").notNull().default(0),
+    sha256: text("sha256"),
+    storageKey: text("storage_key"),
+    createdBy: text("created_by").notNull(),
+    deletedAt: integer("deleted_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_cloud_files_space_path").on(table.orgId, table.filespaceId, table.path),
+    index("idx_cloud_files_space_path").on(table.orgId, table.filespaceId, table.path),
+  ],
+);

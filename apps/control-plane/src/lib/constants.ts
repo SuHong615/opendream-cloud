@@ -60,6 +60,8 @@ export const API_ERROR_CODES = [
   "mcp_tool_denied",
   "approval_required",
   "upstream_unavailable",
+  // P1 FileSpace: object storage (S3/MinIO) is not configured; uploads/downloads fail closed.
+  "storage_unavailable",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
@@ -105,6 +107,7 @@ export const ERROR_REASONS = [
   "mcp_tool_denied",
   "approval_required",
   "upstream_unavailable",
+  "storage_unavailable",
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 

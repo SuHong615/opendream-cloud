@@ -86,6 +86,8 @@ tags:
   description: 云侧权威通知源，设备只读消费（P0-M6）
 - name: approvals
   description: 待审批只读聚合（应用权益 + MCP 写工具）（P0-M6）
+- name: filespaces
+  description: 文件空间与云文件元数据/上传/下载/软删除（P1）
 security:
 - sessionCookie: []
 - bearerAuth: []
@@ -7147,6 +7149,134 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/filespaces:
+    post:
+      tags: [filespaces]
+      operationId: createFileSpace
+      summary: Create a team-scoped file space
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FileSpaceCreateRequest'}
+      responses:
+        '201':
+          description: Created file space
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileSpace'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    get:
+      tags: [filespaces]
+      operationId: listFileSpaces
+      summary: List file spaces visible to the current principal
+      parameters:
+      - {name: team_id, in: query, schema: {type: string, format: uuid}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: File space page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileSpaceList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/v1/filespaces/{filespaceId}:
+    parameters:
+    - {name: filespaceId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [filespaces]
+      operationId: getFileSpace
+      summary: Get one file space
+      responses:
+        '200':
+          description: File space
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileSpace'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [filespaces]
+      operationId: deleteFileSpace
+      summary: Soft-delete a file space and its files
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/filespaces/{filespaceId}/files:
+    parameters:
+    - {name: filespaceId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [filespaces]
+      operationId: listCloudFiles
+      summary: List file metadata in a file space directory
+      parameters:
+      - {name: directory, in: query, schema: {type: string, maxLength: 1024}}
+      - $ref: '#/components/parameters/Limit'
+      - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Cloud file metadata page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CloudFileList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [filespaces]
+      operationId: uploadCloudFile
+      summary: Upload a file (bytes stored in object storage; metadata here)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CloudFileUploadRequest'}
+      responses:
+        '201':
+          description: Uploaded file metadata
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CloudFile'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+  /api/v1/filespaces/{filespaceId}/files/{fileId}:
+    parameters:
+    - {name: filespaceId, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: fileId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [filespaces]
+      operationId: downloadCloudFile
+      summary: Download a file's bytes
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [filespaces]
+      operationId: deleteCloudFile
+      summary: Soft-delete a file
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 components:
   securitySchemes:
     sessionCookie:
@@ -7371,6 +7501,24 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     BadGateway:
       description: 上游不可用（`code=upstream_unavailable`）；MCP 调用不得降级为允许
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLarge:
+      description: 请求体超过限制（`code=payload_too_large`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnsupportedMediaType:
+      description: 内容类型不支持（`code=unsupported_media_type`）
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -12122,4 +12270,64 @@ components:
         decided_by: {type: [string, 'null'], format: uuid}
         decided_at: {type: [string, 'null'], format: date-time}
         comment: {type: [string, 'null']}
+        request_id: {type: string}
+    FileSpace:
+      type: object
+      required: [id, org_id, team_id, owner_user_id, name, retention_days, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        org_id: {type: string, format: uuid}
+        team_id: {type: string, format: uuid}
+        owner_user_id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: [string, 'null']}
+        retention_days: {type: integer, minimum: 1}
+        deleted_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    FileSpaceCreateRequest:
+      type: object
+      required: [team_id, name]
+      properties:
+        team_id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, 'null'], maxLength: 500}
+        retention_days: {type: integer, minimum: 1, maximum: 3650, default: 30}
+    FileSpaceList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/FileSpace'}}
+        next_offset: {type: [integer, 'null']}
+        request_id: {type: string}
+    CloudFile:
+      type: object
+      required: [id, filespace_id, path, name, is_dir, size, created_by, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        filespace_id: {type: string, format: uuid}
+        path: {type: string}
+        name: {type: string}
+        is_dir: {type: boolean}
+        content_type: {type: [string, 'null']}
+        size: {type: integer, minimum: 0}
+        sha256: {type: [string, 'null']}
+        created_by: {type: string, format: uuid}
+        deleted_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    CloudFileUploadRequest:
+      type: object
+      required: [path, content]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 1024}
+        content: {type: string}
+        content_type: {type: string, maxLength: 200}
+        encoding: {type: string, enum: [utf8, base64], default: utf8}
+    CloudFileList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CloudFile'}}
+        next_offset: {type: [integer, 'null']}
         request_id: {type: string}

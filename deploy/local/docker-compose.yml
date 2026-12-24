@@ -41,6 +41,16 @@ services:
       # Task/Run/Artifact callbacks are treated as non-existent (404) and the work chain stops.
       INTERNAL_SERVICE_TOKEN: local-internal-service-token-change-me
       OPENCODE_CONFIG_OUT: /shared/opencode.json
+      # P1 FileSpace object storage: matches the `minio` service in the default stack (below).
+      # Without these the control-plane fails file uploads/downloads closed with 503
+      # storage_unavailable. The app lazily creates the `opendream-files` bucket on first use.
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: opendream-files
+      S3_ACCESS_KEY: opendream
+      S3_SECRET_KEY: opendream-minio-change-me
+      S3_REGION: us-east-1
+      S3_FORCE_PATH_STYLE: "true"
+      S3_PREFIX: opendream/files
       MODEL_PROVIDER_TEST_TIMEOUT_MS: "10000"
       MODEL_SECRET_KEY: local-model-secret-change-me-32chars
       MCP_HUB_URL: http://mcp-hub:4104
@@ -440,9 +450,10 @@ services:
     restart: *restart
 
   minio:
-    image: minio/minio:latest
-    profiles: ["onprem"]
-    command: server /data --console-address ":9001"
+    # Fixed-tag Bitnami build: `minio/minio` is unpullable from the daocloud mirror in this
+    # environment. Root creds match the control-plane S3_* env above. The `opendream-files`
+    # bucket is created lazily by the control-plane on first upload (HeadBucket -> CreateBucket).
+    image: bitnamilegacy/minio:2025.7.23
     environment:
       MINIO_ROOT_USER: opendream
       MINIO_ROOT_PASSWORD: opendream-minio-change-me
@@ -450,7 +461,7 @@ services:
       - "9000:9000"
       - "9001:9001"
     volumes:
-      - minio-data:/data
+      - minio-data:/bitnami/minio/data
     restart: *restart
 
   postgres:
