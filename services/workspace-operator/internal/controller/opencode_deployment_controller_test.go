@@ -209,6 +209,30 @@ func TestOpenCodeDeploymentSharedReconcileUsesMinimalPodWithoutPVC(t *testing.T)
 	}
 }
 
+func TestOpenCodeDeploymentSharedReconcileKeepsServerDefaultedPod(t *testing.T) {
+	deployment := sampleOpenCodeDeployment("shared")
+	namespace := tenantNamespaceFixture(deployment)
+	existing := DesiredOpenCodeDeploymentPod(deployment)
+	existing.ResourceVersion = "1"
+	// Simulate API-server defaults that are absent from the desired Pod spec.
+	existing.Spec.RestartPolicy = corev1.RestartPolicyAlways
+	existing.Spec.DNSPolicy = corev1.DNSClusterFirst
+	existing.Spec.SchedulerName = corev1.DefaultSchedulerName
+	existing.Spec.Containers[0].TerminationMessagePath = corev1.TerminationMessagePathDefault
+	existing.Spec.Containers[0].TerminationMessagePolicy = corev1.TerminationMessageReadFile
+
+	r := newOpenCodeDeploymentReconciler(t, namespace, deployment, existing)
+	reconcileOpenCodeDeployment(t, r, deployment)
+
+	var pod corev1.Pod
+	if err := r.Get(context.Background(), client.ObjectKey{Namespace: deployment.Namespace, Name: OpenCodeDeploymentPodName(deployment)}, &pod); err != nil {
+		t.Fatalf("shared pod must not be deleted when only server-defaulted fields differ: %v", err)
+	}
+	if pod.Spec.RestartPolicy != corev1.RestartPolicyAlways || pod.Spec.SchedulerName != corev1.DefaultSchedulerName {
+		t.Fatalf("reconcile must preserve existing defaulted pod spec: %#v", pod.Spec)
+	}
+}
+
 func TestOpenCodeDeploymentStatusDerivation(t *testing.T) {
 	deployment := sampleOpenCodeDeployment("dedicated")
 	r := newOpenCodeDeploymentReconciler(t, tenantNamespaceFixture(deployment), deployment)

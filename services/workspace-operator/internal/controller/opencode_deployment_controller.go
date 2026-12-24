@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -428,7 +429,13 @@ func (r *OpenCodeDeploymentReconciler) ensureSharedPod(ctx context.Context, depl
 	if !hasDeploymentControllerReference(existing, deployment) {
 		return false, fmt.Errorf("pod %s already exists with a different controller", existing.Name)
 	}
-	if !reflect.DeepEqual(existing.Spec, desired.Spec) || !reflect.DeepEqual(existing.Labels, desired.Labels) {
+	// Pod specs read back from the API server always include defaulted fields
+	// (restartPolicy, dnsPolicy, schedulerName, terminationMessagePath, ...).
+	// A raw DeepEqual against desired would never match and would delete/recreate
+	// the shared runtime Pod on every reconcile. DeepDerivative only requires
+	// fields set by desired to match, while still detecting drift in any managed
+	// field.
+	if !apiequality.Semantic.DeepDerivative(desired.Spec, existing.Spec) || !reflect.DeepEqual(existing.Labels, desired.Labels) {
 		if err := r.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
 			return false, err
 		}
