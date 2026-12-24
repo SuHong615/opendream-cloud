@@ -16,7 +16,7 @@ import {
 } from "../repositories/notifications";
 import { auditFromRequest } from "../services/audit";
 import { requirePermission } from "../services/authz";
-import { currentRequestId, parseInput, requireCsrf, requireSession } from "./shared";
+import { currentRequestId, parseInput, requireAnyPrincipal, requireCsrf, requireSession } from "./shared";
 
 function toIso(value: number | null): string | null {
   return value === null ? null : new Date(value).toISOString();
@@ -43,7 +43,8 @@ function tenantNotificationScope(role: string | undefined): boolean {
 
 export function registerNotificationRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get("/api/v1/notifications", async (request) => {
-    const principal = await requireSession(ctx, request);
+    // Read-only feed accepts the device token (odc_) in addition to the session.
+    const principal = await requireAnyPrincipal(ctx, request);
     await requirePermission(ctx, request, principal, "notify.read", { type: "notification" });
     const tenantScope = tenantNotificationScope(principal.role);
     const query = parseInput(

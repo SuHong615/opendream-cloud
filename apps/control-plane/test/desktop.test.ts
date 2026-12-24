@@ -45,4 +45,49 @@ describe("DESKTOP / OpenDream Code", () => {
     const denied = await app.inject({ method: "GET", url: "/api/v1/desktop/bootstrap", headers: { authorization: `Bearer ${token}` } });
     expect(denied.statusCode).toBe(401);
   });
+
+  test("设备 token 只读工作台：tasks / approvals / notifications 真实读，撤销后 401", async () => {
+    const session = await devLogin(app, `desktop-wb-${Date.now()}@example.com`);
+    const auth = { ...headers(session), cookie: session.cookie };
+    const pairing = await app.inject({ method: "POST", url: "/api/v1/desktop/pairings", headers: auth, payload: { name: "Workbench PC" } });
+    expect(pairing.statusCode).toBe(201);
+    const code = (pairing.json() as { code: string }).code;
+    const claim = await app.inject({ method: "POST", url: "/api/v1/desktop/pairings/claim", payload: { code, name: "Workbench PC", platform: "win32" } });
+    expect(claim.statusCode).toBe(201);
+    const claimBody = claim.json() as { token: string; device_id: string; user_id: string; org_id: string };
+    const deviceAuth = { authorization: `Bearer ${claimBody.token}` };
+    expect(claimBody.user_id).toBe(session.userId);
+
+    // Seed one real notification for the device owner so the feed is non-empty.
+    const noteId = crypto.randomUUID();
+    harness.ctx.sqlite
+      .query(
+        `INSERT INTO notifications (id, org_id, user_id, kind, title, body, ref, read_at, created_at)
+         VALUES (?, ?, ?, 'task', 'Task done', 'body', '{"task_id":"t1"}', NULL, ?)`,
+      )
+      .run(noteId, claimBody.org_id, claimBody.user_id, Date.now());
+
+    const notifications = await app.inject({ method: "GET", url: "/api/v1/notifications", headers: deviceAuth });
+    expect(notifications.statusCode).toBe(200);
+    const noteItems = (notifications.json() as { items: Array<{ id: string }> }).items;
+    expect(noteItems.map((item) => item.id)).toContain(noteId);
+
+    const tasks = await app.inject({ method: "GET", url: "/api/v1/tasks", headers: deviceAuth });
+    expect(tasks.statusCode).toBe(200);
+    expect((tasks.json() as { items: unknown[] }).items).toEqual([]);
+
+    const approvals = await app.inject({ method: "GET", url: "/api/v1/approvals", headers: deviceAuth });
+    expect(approvals.statusCode).toBe(200);
+    expect((approvals.json() as { items: unknown[] }).items).toEqual([]);
+
+    // A non-device bearer must not be able to read the workbench.
+    const bogus = await app.inject({ method: "GET", url: "/api/v1/tasks", headers: { authorization: "Bearer odc_bogus-token" } });
+    expect(bogus.statusCode).toBe(401);
+
+    const revoke = await app.inject({ method: "DELETE", url: `/api/v1/desktop/devices/${claimBody.device_id}`, headers: auth });
+    expect(revoke.statusCode).toBe(204);
+
+    const denied = await app.inject({ method: "GET", url: "/api/v1/notifications", headers: deviceAuth });
+    expect(denied.statusCode).toBe(401);
+  });
 });

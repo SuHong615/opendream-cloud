@@ -37,7 +37,7 @@ import {
 import { auditFromRequest, requestIdFor } from "../services/audit";
 import { requirePermission } from "../services/authz";
 import { getPlatformDatabasePort } from "../db/platform-port";
-import { parseInput, requireCsrf, requireSession } from "./shared";
+import { parseInput, requireAnyPrincipal, requireCsrf, requireSession } from "./shared";
 
 const uuid = z.string().uuid();
 const taskParams = z.object({ id: uuid });
@@ -426,7 +426,8 @@ export function registerTaskRoutes(app: FastifyInstance, ctx: AppContext): void 
   });
 
   app.get("/api/v1/tasks", async (request) => {
-    const principal = await requireSession(ctx, request);
+    // Read-only workbench surface accepts the device token (odc_) in addition to the session.
+    const principal = await requireAnyPrincipal(ctx, request);
     await requirePermission(ctx, request, principal, "work.task.read", { type: "task" });
     const query = parseInput(
       z.object({

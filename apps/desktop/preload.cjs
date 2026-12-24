@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("opendream", {
   pair: (input) => ipcRenderer.invoke("desktop:pair", input),
   bootstrap: (input) => ipcRenderer.invoke("desktop:bootstrap", input),
   start: (input) => ipcRenderer.invoke("desktop:start", input),
+  readWorkbench: (input) => ipcRenderer.invoke("desktop:read-workbench", input),
+  stopLocalEngine: () => ipcRenderer.invoke("desktop:stop"),
   openLocal: (url) => ipcRenderer.invoke("desktop:open-local", url),
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
 });

@@ -132,4 +132,29 @@ function stopLocalEngine() {
   child = null;
 }
 
-module.exports = { loadConfig, saveConfig, pair, bootstrap, startLocalEngine, stopLocalEngine, findOpencode, opencodeConfigDir };
+/**
+ * 只读工作台读取：用设备 token 访问真实控制面，绝不返回伪造数据。
+ * 返回结构化结果（而非抛错），使 IPC 边界能无损传递 code/status。
+ */
+async function readWorkbench(config, path, query) {
+  if (!config.token) return { ok: false, code: "not_paired", status: 0, message: "尚未配对设备" };
+  try {
+    const params = query && typeof query === "object" ? new URLSearchParams(Object.entries(query)) : new URLSearchParams();
+    const qs = params.size > 0 ? `?${params.toString()}` : "";
+    const response = await fetch(`${normalizeApi(config.apiUrl)}${path}${qs}`, {
+      headers: { authorization: `Bearer ${config.token}` },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      return { ok: false, code: "device_revoked", status: 401, message: body?.error?.message || "设备 token 无效或已被撤销" };
+    }
+    if (!response.ok) {
+      return { ok: false, code: "http_error", status: response.status, message: body?.error?.message || `请求失败（${response.status}）` };
+    }
+    return { ok: true, status: response.status, data: body };
+  } catch (error) {
+    return { ok: false, code: "network_error", status: 0, message: error.message || String(error) };
+  }
+}
+
+module.exports = { loadConfig, saveConfig, pair, bootstrap, startLocalEngine, stopLocalEngine, findOpencode, opencodeConfigDir, readWorkbench };

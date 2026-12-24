@@ -6,7 +6,7 @@ import { updateTenantScope } from "../db/port";
 import type { Env } from "../env";
 import type { Principal, SessionPayload } from "../types";
 import { ApiError, unauthorized } from "../lib/errors";
-import { hashApiKey, verifyCookie } from "../lib/crypto";
+import { hashApiKey, sha256Hex, verifyCookie } from "../lib/crypto";
 import { parseCookies } from "../lib/http";
 import { canonicalRole, type TenantRole } from "../lib/permissions";
 import type { FastifyRequest } from "fastify";
@@ -278,11 +278,56 @@ export async function authenticateApiKey(env: Env, db: DatabasePort, plaintext: 
   };
 }
 
+/**
+ * Desktop device token (`odc_...`) principal. The `desktop_devices` row is the revocation
+ * authority (revoked or missing -> 401) and carries the owning org/user; the user's live
+ * membership supplies the role, exactly like the session path, so role changes and org removal
+ * take effect immediately. The request scope is widened to org/user after authentication.
+ */
+export async function authenticateDevice(env: Env, db: DatabasePort, token: string): Promise<Principal> {
+  if (!token.startsWith("odc_") || token.length < 15) throw unauthorized("Invalid device token");
+  const tokenHash = sha256Hex(token);
+  const device = await db.runWithScope({ deviceTokenHash: tokenHash }, () =>
+    db.get<{
+      id: string;
+      org_id: string;
+      user_id: string;
+      revoked_at: number | null;
+    }>("SELECT id, org_id, user_id, revoked_at FROM desktop_devices WHERE token_hash = ?", [tokenHash]),
+  );
+  if (!device || device.revoked_at !== null) throw unauthorized("invalid or revoked device token");
+  const membership = await db.withTenant(
+    device.org_id,
+    (tx) =>
+      tx.get<MembershipRecord>("SELECT org_id, role FROM memberships WHERE org_id = ? AND user_id = ? AND status = 'active'", [
+        device.org_id,
+        device.user_id,
+      ]),
+    { userId: device.user_id },
+  );
+  if (!membership) throw unauthorized("Device owner is not an active member");
+  await db.withTenant(device.org_id, (tx) => tx.run("UPDATE desktop_devices SET last_seen_at = ? WHERE id = ?", [Date.now(), device.id]), {
+    userId: device.user_id,
+  });
+  // The rest of the request now runs in the device owner's tenant context.
+  updateTenantScope({ orgId: device.org_id, userId: device.user_id });
+  return {
+    kind: "device",
+    userId: device.user_id,
+    orgId: device.org_id,
+    role: effectiveRole(membership.role),
+    scopes: ["*"],
+    deviceId: device.id,
+  };
+}
+
 /** Session or API Key. API Key is accepted only via `Authorization: Bearer ock_...`. */
 export async function requirePrincipal(env: Env, db: DatabasePort, request: FastifyRequest): Promise<Principal> {
   const authorization = request.headers.authorization;
   if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
-    return authenticateApiKey(env, db, authorization.slice("Bearer ".length).trim());
+    const token = authorization.slice("Bearer ".length).trim();
+    if (token.startsWith("odc_")) return authenticateDevice(env, db, token);
+    return authenticateApiKey(env, db, token);
   }
   return requireSessionPrincipal(env, db, request);
 }
